@@ -10,6 +10,8 @@ ViewControls는 Scene을 직접 바꾼다. Animator가 같은 Scene을 그리므
                  그때까지 돈 만큼을 '누적 방향'에 넣고 그 시각부터 새로 돈다
   - 관찰자 방향: 평면별 각도(도) 슬라이더 (관찰자 축 기준, 도형 중심 주위)
   - 투영:        직교 / 원근, 원근 투영의 눈 거리
+  - 도형:        종류 바꾸기 (관찰자는 새 도형의 중심을 바라본다)
+  - 표시:        투영 / 단면, 단면 위치 (외접 반지름에 대한 비율)
 """
 
 import math
@@ -18,6 +20,7 @@ from fourd.matrix import Matrix4D
 from fourd.projection import OrthographicProjection, PerspectiveProjection
 from fourd.rotation import PLANES, plane_rotation_matrix
 from fourd.scene import RotationMotion
+from rhino_app import scene_config
 
 PROJECTION_MODES = ("orthographic", "perspective")
 
@@ -41,6 +44,11 @@ class ViewControls(object):
 
     def __init__(self, scene, config):
         self.scene = scene
+        self.config = dict(config)
+        self.shape = config["shape"]
+        self.shape_names = scene_config.shape_names(config)
+        self.display = config["display"]
+        self.section_fraction = float(config["section_offset"])
         self.object_angles = dict((p, 0.0) for p in PLANES)
         self.object_angles.update(dict((p, float(a)) for p, a in config["object_angles"].items()))
         self.observer_angles = dict((p, 0.0) for p in PLANES)
@@ -115,3 +123,24 @@ class ViewControls(object):
             projection = OrthographicProjection()
         self.projection_mode, self.eye_distance = mode, eye
         self.scene.set_projection(projection)
+
+    # ---------------------------------------------------------------- 도형, 표시
+
+    def set_shape(self, name):
+        if name not in self.shape_names:
+            raise ValueError("shape must be one of {}, not {!r}".format(", ".join(self.shape_names), name))
+        polytope = scene_config.build_polytope(self.config, name)
+        self.scene.set_polytope(polytope)
+        self.scene.set_camera(self.scene.camera.with_target(self.scene.pivot))
+        self.shape = name
+        self._apply_section()
+
+    def set_display(self, mode=None, fraction=None):
+        mode = self.display if mode is None else mode
+        fraction = self.section_fraction if fraction is None else _check_number("fraction", fraction)
+        scene_config.section_offset(mode, fraction, 1.0)   # 값 검증
+        self.display, self.section_fraction = mode, fraction
+        self._apply_section()
+
+    def _apply_section(self):
+        self.scene.set_section(scene_config.section_offset(self.display, self.section_fraction, self.scene.radius))

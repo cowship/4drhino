@@ -3,6 +3,7 @@
 Eto 조작 패널 (Rhino 7).
 
   - 재생/일시정지
+  - 도형 종류, 표시 방식(투영/단면)과 단면 위치
   - 투영 방식(직교/원근)과 원근 투영의 눈 거리
   - 도형: 자동 회전 평면과 각속도, 여섯 평면의 수동 방향 슬라이더
   - 관찰자: 여섯 평면의 방향 슬라이더 (도형 중심 주위)
@@ -19,6 +20,7 @@ import scriptcontext as sc
 
 from fourd.rotation import PLANES
 from rhino_app.controls import PROJECTION_MODES
+from rhino_app.scene_config import DISPLAY_MODES
 
 STICKY_KEY = "fourd.panel"
 
@@ -27,6 +29,7 @@ SPEED_STEPS = 100          # 각속도 슬라이더 1칸 = 0.01 rad/s
 SPEED_RANGE = 3.0          # 각속도 슬라이더: -3 ~ 3 rad/s
 EYE_STEPS = 10             # 눈 거리 슬라이더 1칸 = 0.1
 EYE_MIN, EYE_MAX = 1.5, 12.0
+SECTION_STEPS = 100        # 단면 위치 슬라이더 1칸 = 외접 반지름의 1%
 SLIDER_WIDTH = 220
 
 
@@ -78,6 +81,18 @@ class ControlPanel(object):
         self.play_button = _button(self._play_text(), self._guard(self._on_play))
         layout.AddRow(self.play_button, _button("Reset object", self._guard(self._on_reset_object)),
                       _button("Reset observer", self._guard(self._on_reset_observer)))
+
+        # 도형, 표시 방식
+        layout.AddRow(_label("Shape"))
+        self.shape_dropdown = _dropdown(controls.shape_names, controls.shape, self._guard(self._on_shape))
+        layout.AddRow(_label("shape", 60), self.shape_dropdown)
+        self.display_dropdown = _dropdown(DISPLAY_MODES, controls.display, self._guard(self._on_display))
+        layout.AddRow(_label("display", 60), self.display_dropdown)
+        self.section_label = _label("", 60)
+        self.section_slider = _slider(-SECTION_STEPS, SECTION_STEPS, controls.section_fraction * SECTION_STEPS,
+                                      self._guard(self._on_section))
+        self.section_slider.Enabled = controls.display == "section"
+        layout.AddRow(_label("slice w", 60), self.section_slider, self.section_label)
 
         # 투영
         layout.AddRow(_label("Projection"))
@@ -149,6 +164,7 @@ class ControlPanel(object):
         c = self.controls
         self.eye_label.Text = "{:.1f}".format(c.eye_distance)
         self.speed_label.Text = "{:.2f}".format(c.speed)
+        self.section_label.Text = "{:+.2f}".format(c.section_fraction)
         for sliders, angles in ((self.object_sliders, c.object_angles), (self.observer_sliders, c.observer_angles)):
             for plane, (slider, label) in sliders.items():
                 label.Text = "{:.0f}".format(angles[plane])
@@ -182,6 +198,20 @@ class ControlPanel(object):
         # 슬라이더 값을 코드에서 바꾸면 ValueChanged가 다시 불리지만 같은 값이라 결과는 같다
         for plane, (slider, _) in sliders.items():
             slider.Value = int(round(angles[plane]))
+
+    def _on_shape(self, sender, e):
+        self.controls.set_shape(self.controls.shape_names[sender.SelectedIndex])
+        self._changed()
+
+    def _on_display(self, sender, e):
+        mode = DISPLAY_MODES[sender.SelectedIndex]
+        self.controls.set_display(mode=mode)
+        self.section_slider.Enabled = mode == "section"
+        self._changed()
+
+    def _on_section(self, sender, e):
+        self.controls.set_display(fraction=sender.Value / float(SECTION_STEPS))
+        self._changed()
 
     def _on_projection(self, sender, e):
         mode = PROJECTION_MODES[sender.SelectedIndex]

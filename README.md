@@ -64,6 +64,11 @@ Replace `<repo>` with the path of this repository.
 `main.py` opens a "4D Viewer" panel (turn off with `"show_panel": False`):
 
 - **Play / Pause**, **Reset object**, **Reset observer**
+- **Shape**: tesseract, 5-cell, 16-cell, 24-cell, 600-cell, duoprism, hypersphere
+  (and `custom` when `custom_shape` is set)
+- **Display**: `projection` (4D -> 3D projection) or `section` (the 3D cross-section cut by
+  the observer's hyperplane w = const). The **slice w** slider moves the hyperplane from
+  -1 to +1 times the shape's circumradius
 - **Projection**: orthographic or perspective, and the perspective eye distance
 - **Object rotation**: the plane and speed of the automatic rotation. Changing them while
   playing continues from the current pose instead of jumping
@@ -74,6 +79,30 @@ Replace `<repo>` with the path of this repository.
 
 Panel changes apply to the running scene only. Re-running `main.py` after a pause rebuilds
 the scene from `CONFIG`, so use the panel's Play button to resume without losing them.
+
+### Shapes and cross-sections
+
+| Shape | Vertices | Edges | 2-faces |
+|---|---|---|---|
+| tesseract | 16 | 32 | 24 squares |
+| 5-cell | 5 | 10 | 10 triangles |
+| 16-cell | 8 | 24 | 32 triangles |
+| 24-cell | 24 | 96 | 96 triangles |
+| 600-cell | 120 | 720 | 1200 triangles |
+| duoprism p-q (`duoprism_sides`) | pq | 2pq | pq squares + p q-gons + q p-gons |
+| hypersphere | wireframe of 2-spheres at several w levels | | section is exact |
+
+`size` is the circumradius of every shape. Cross-sections of convex shapes are computed from
+their 2-faces, which are found automatically (`fourd.section.find_faces`). The 600-cell takes
+a moment the first time its section is shown.
+
+A user-defined shape is a JSON file (or dict) with `vertices`, optional `edges` (omitted:
+connect the closest vertex pairs) and optional `convex` (false: the section shows only the
+points where edges cross the hyperplane). See `examples/shapes/cubic_pyramid.json`:
+
+```python
+CONFIG = {"shape": "custom", "custom_shape": "examples/shapes/cubic_pyramid.json"}
+```
 
 The observer can also be set in `CONFIG`: `observer_angles` (degrees per plane) and
 `observer_plane` / `observer_speed` for a continuous orbit.

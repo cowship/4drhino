@@ -686,3 +686,91 @@ def test_user_closing_panel_forgets_it(rhino):
     panel = _panel(rhino)
     panel.form.Close()
     assert "fourd.panel" not in rhino.sticky
+
+
+# ---------------------------------------------------------------- Phase 5: 도형, 단면
+
+def test_config_shapes():
+    from rhino_app import scene_config
+    for name in ("5-cell", "16-cell", "24-cell", "duoprism", "hypersphere"):
+        scene = scene_config.build_scene(scene_config.merged_config({"shape": name}))
+        assert scene.radius == pytest.approx(2.0)
+        assert scene.frame(0.3).lines
+    scene = scene_config.build_scene(scene_config.merged_config({"shape": "duoprism", "duoprism_sides": [5, 6]}))
+    assert scene.polytope.vertex_count() == 30
+    with pytest.raises(ValueError):
+        scene_config.build_scene(scene_config.merged_config({"shape": "cube"}))
+    with pytest.raises(ValueError):
+        scene_config.build_scene(scene_config.merged_config({"shape": "custom"}))
+
+
+def test_config_custom_shape_file_and_dict():
+    from rhino_app import scene_config
+    scene = scene_config.build_scene(scene_config.merged_config(
+        {"shape": "custom", "custom_shape": "examples/shapes/cubic_pyramid.json"}))
+    assert scene.polytope.edge_count() == 20
+    scene = scene_config.build_scene(scene_config.merged_config(
+        {"shape": "custom", "custom_shape": {"vertices": [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]}}))
+    assert scene.polytope.edge_count() == 6
+    # 관찰자는 도형 중심을 바라본다
+    assert scene.camera.target.data == pytest.approx([0.25] * 4)
+
+
+def test_config_section_display():
+    from rhino_app import scene_config
+    scene = scene_config.build_scene(scene_config.merged_config(
+        {"display": "section", "section_offset": 0.5, "speed": 0.0}))
+    assert scene.section_offset == pytest.approx(1.0)       # 0.5 * 외접 반지름 2
+    assert len(scene.frame(0.0).lines) == 12                 # w = 1: 테서랙트의 칸 = 정육면체
+    assert scene_config.build_scene(scene_config.merged_config()).section_offset is None
+    with pytest.raises(ValueError):
+        scene_config.build_scene(scene_config.merged_config({"display": "slice"}))
+
+
+def test_controls_shape_and_section():
+    from rhino_app import controls, scene_config
+    config = scene_config.merged_config({"custom_shape": "examples/shapes/cubic_pyramid.json"})
+    scene = scene_config.build_scene(config)
+    c = controls.ViewControls(scene, config)
+    assert c.shape_names[-1] == "custom"
+    c.set_display(mode="section", fraction=0.25)
+    assert scene.section_offset == pytest.approx(0.5)
+    c.set_shape("16-cell")
+    assert scene.polytope.vertex_count() == 8
+    assert scene.section_offset == pytest.approx(0.5)
+    c.set_shape("custom")
+    assert scene.camera.target.data == pytest.approx(scene.pivot.data)
+    assert scene.section_offset == pytest.approx(0.25 * scene.radius)
+    c.set_display(mode="projection")
+    assert scene.section_offset is None
+    with pytest.raises(ValueError):
+        c.set_shape("120-cell")
+    with pytest.raises(ValueError):
+        c.set_display(mode="slice")
+    assert c.display == "projection"
+
+
+def test_panel_shape_and_section(rhino):
+    run_main({"animate": False})
+    panel = _panel(rhino)
+    conduit = rhino.sticky["fourd.conduit"]
+    scene = rhino.sticky["fourd.animator"].scene
+    assert not panel.section_slider.Enabled
+    panel.shape_dropdown.SelectedIndex = panel.controls.shape_names.index("16-cell")
+    assert len(conduit.lines) == 24
+    panel.display_dropdown.SelectedIndex = 1
+    assert panel.section_slider.Enabled
+    assert scene.display == "section"
+    assert len(conduit.lines) > 0
+    panel.section_slider.drag(100)
+    assert panel.section_label.Text == "+1.00"
+    panel.section_slider.drag(-30)
+    assert scene.section_offset == pytest.approx(-0.3 * scene.radius)
+    panel.display_dropdown.SelectedIndex = 0
+    assert scene.display == "projection" and not panel.section_slider.Enabled
+
+
+def test_first_run_with_hypersphere(rhino):
+    run_main({"shape": "hypersphere"})
+    conduit = rhino.sticky["fourd.conduit"]
+    assert len(conduit.lines) > 100 and conduit.points == []

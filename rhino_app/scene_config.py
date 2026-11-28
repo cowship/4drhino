@@ -4,16 +4,22 @@ main.py 설정값(dict) -> fourd Scene 생성. Rhino에 의존하지 않는다.
 """
 
 import math
+import os
 
 from fourd.camera import Camera4D
-from fourd.polytope import Tesseract
+from fourd.shapes import SHAPES, build_shape, load_polytope, polytope_from_dict
 from fourd.projection import OrthographicProjection, PerspectiveProjection
 from fourd.rotation import PLANES, plane_rotation_matrix
 from fourd.scene import RotationMotion, Scene
 
 DEFAULT_CONFIG = {
     # 도형
-    "size": 2.0,                     # 테서랙트 한 변의 길이
+    "shape": "tesseract",            # tesseract, 5-cell, 16-cell, 24-cell, 600-cell, duoprism,
+                                     # hypersphere, custom
+    "size": 2.0,                     # 외접 반지름 (테서랙트는 한 변의 길이이며 외접 반지름과 같다)
+    "duoprism_sides": [3, 4],        # duoprism: p각형 x q각형
+    "custom_shape": None,            # custom: dict 또는 JSON 파일 경로 (상대 경로는 저장소 기준)
+                                     # 예: "examples/shapes/cubic_pyramid.json"
 
     # 도형 회전 (각속도 단위: rad/s)
     "rotation_plane": "xw",          # xy, xz, xw, yz, yw, zw
@@ -32,6 +38,8 @@ DEFAULT_CONFIG = {
     "near": 0.1,                     # 원근 투영: 근접 평면 거리
 
     # 표시
+    "display": "projection",         # "projection" (4D -> 3D 투영) 또는 "section" (3차원 단면)
+    "section_offset": 0.0,           # 단면 위치: 도형 중심에서 관찰자 w 방향 거리 / 외접 반지름 (-1 ~ 1)
     "scale": 10.0,                   # Rhino 단위 배율
     "depth_coloring": True,          # w 깊이에 따른 색상
     "show_vertices": True,
@@ -110,16 +118,52 @@ def motion_bounds(scene, start_time=0.0, samples=48):
     return None if lower is None else (lower, upper)
 
 
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DISPLAY_MODES = ("projection", "section")
+
+
+def build_polytope(config, name=None):
+    name = config["shape"] if name is None else name
+    if name == "custom":
+        custom = config["custom_shape"]
+        if custom is None:
+            raise ValueError("shape 'custom' needs custom_shape (a dict or a JSON file path).")
+        if isinstance(custom, dict):
+            return polytope_from_dict(custom)
+        path = custom if os.path.isabs(custom) else os.path.join(REPO_ROOT, custom)
+        return load_polytope(path)
+    return build_shape(name, config["size"], tuple(config["duoprism_sides"]))
+
+
+# 패널에서 고를 수 있는 도형 이름 (custom_shape가 있으면 custom 포함)
+def shape_names(config):
+    names = list(SHAPES)
+    if config["custom_shape"] is not None:
+        names.append("custom")
+    return names
+
+
+# 단면 위치(외접 반지름에 대한 비율) -> Scene.section_offset. 투영 모드이면 None
+def section_offset(config_display, fraction, radius):
+    if config_display not in DISPLAY_MODES:
+        raise ValueError("display must be 'projection' or 'section', not {!r}".format(config_display))
+    if config_display == "projection":
+        return None
+    if not isinstance(fraction, (int, float)) or isinstance(fraction, bool):
+        raise TypeError("section_offset must be a number.")
+    return float(fraction) * radius
+
+
 def build_scene(config):
     motion = RotationMotion.coordinate_plane(config["rotation_plane"], config["speed"], config["speed2"])
-    polytope = Tesseract(size=config["size"])
+    polytope = build_polytope(config)
     camera = Camera4D(polytope.centroid(), plane_rotation_matrix(angles_to_radians(config["observer_angles"])))
     if config["observer_plane"] not in PLANES:
         raise ValueError("observer_plane must be one of {}".format(", ".join(PLANES)))
     camera_motion = None
     if config["observer_speed"]:
         camera_motion = RotationMotion.coordinate_plane(config["observer_plane"], config["observer_speed"])
-    return Scene(
+    scene = Scene(
         polytope,
         motion=motion,
         projection=build_projection(config),
@@ -130,3 +174,5 @@ def build_scene(config):
         camera_motion=camera_motion,
         object_orientation=plane_rotation_matrix(angles_to_radians(config["object_angles"])),
     )
+    scene.set_section(section_offset(config["display"], config["section_offset"], scene.radius))
+    return scene

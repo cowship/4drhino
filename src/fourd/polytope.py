@@ -11,11 +11,17 @@ class Polytope(object):
     vertices: Point4D 리스트
     edges:    꼭짓점 인덱스 쌍 (i, j) 리스트. 내부적으로 i < j 로 정규화하여 저장한다.
 
+    convex:   볼록 다포체인지. True이면 2차원 면(faces)을 자동으로 찾아 단면(section)에 쓴다.
+              볼록이 아닌 도형은 False로 두면 단면에서 모서리와의 교점만 표시한다.
+
     변환 메서드(transform, translate)는 원본을 바꾸지 않고 새 Polytope를 반환한다.
     애니메이션에서는 원본 도형을 그대로 두고 프레임마다 변환 결과만 새로 만들면 된다.
     """
 
-    def __init__(self, vertices, edges):
+    # 꼭짓점을 점으로 그릴지 (Hypersphere처럼 꼭짓점이 곡선을 나눈 점일 뿐이면 False)
+    draw_vertices = True
+
+    def __init__(self, vertices, edges, convex=True):
         if not isinstance(vertices, list) or not all(isinstance(v, Point4D) for v in vertices):
             raise TypeError("Vertices must be a list of Point4D.")
         if not isinstance(edges, list):
@@ -41,6 +47,8 @@ class Polytope(object):
 
         self.vertices = [Point4D(v.data) for v in vertices]
         self.edges = normalized
+        self.convex = bool(convex)
+        self._faces = None
 
     def __repr__(self):
         return "{}({} vertices, {} edges)".format(
@@ -88,12 +96,55 @@ class Polytope(object):
             raise TypeError("The vector must be an instance of Vector4D.")
         return self._with_vertices([v + vector for v in self.vertices])
 
+    # 2차원 면 목록 (각 면은 경계 순서대로 정렬된 꼭짓점 인덱스 튜플). 볼록이 아니면 빈 목록
+    # 처음 한 번 계산하고 기억한다. 회전/평행이동해도 면 구조는 같으므로 변환 결과에도 물려준다
+    def faces(self):
+        if self._faces is None:
+            if self.convex:
+                from .section import find_faces
+                self._faces = find_faces([v.data for v in self.vertices], self.edges)
+            else:
+                self._faces = []
+        return list(self._faces)
+
+    def face_count(self):
+        return len(self.faces())
+
+    # 관찰자 좌표로 옮긴 같은 도형(view)을 초평면 w = offset 으로 자른 단면
+    # center_view: 도형 중심의 관찰자 좌표 (Hypersphere처럼 해석적으로 자르는 도형이 쓴다)
+    # 반환: (segments, points), fourd.section.section_polytope 참고
+    def section(self, view, center_view, offset):
+        from .section import section_polytope
+        return section_polytope([v.data for v in view.vertices], view.edges, self.faces(), offset)
+
     # 같은 모서리 구조에 꼭짓점만 바꾼 새 도형
     def _with_vertices(self, vertices):
         result = Polytope.__new__(Polytope)
         result.vertices = vertices
         result.edges = list(self.edges)
+        result.convex = self.convex
+        result._faces = self._faces
         return result
+
+
+# 가장 짧은 거리(상대 오차 tolerance 이내)에 있는 꼭짓점 쌍을 모서리로 잇는다
+# 정다포체처럼 모든 모서리 길이가 같은 도형에 쓴다
+def shortest_edges(vertices, tolerance=1e-6):
+    if not isinstance(vertices, list) or not all(isinstance(v, Point4D) for v in vertices):
+        raise TypeError("Vertices must be a list of Point4D.")
+    pairs = []
+    shortest = None
+    for i in range(len(vertices)):
+        for j in range(i + 1, len(vertices)):
+            d = vertices[i].distance_to(vertices[j])
+            if d == 0:
+                raise ValueError("Vertices {} and {} coincide.".format(i, j))
+            pairs.append((d, i, j))
+            if shortest is None or d < shortest:
+                shortest = d
+    if shortest is None:
+        return []
+    return [(i, j) for d, i, j in pairs if d <= shortest * (1 + tolerance)]
 
 
 class Tesseract(Polytope):

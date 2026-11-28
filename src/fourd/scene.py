@@ -7,8 +7,9 @@ Rhino에 의존하지 않는다. 렌더러는 Scene.frame(t)이 돌려준 Frame�
 파이프라인:
     도형 --(중심 기준 회전: 수동 방향 object_orientation, 그다음 시간 t의 motion)--> 월드 좌표
          --(관찰자 변환: camera, 시간 t의 camera_motion)--> 관찰자 좌표
-         --(투영 4D -> 3D)--> 선분
-         --(배율, w 깊이 색상)--> Frame
+         --(투영 4D -> 3D)--> 선분                     (display = "projection")
+           또는 (초평면 w = 중심 + section_offset 단면)    (display = "section")
+         --(배율, 색상)--> Frame
 """
 
 from .camera import Camera4D
@@ -22,6 +23,9 @@ from .rotation import Rotation4D, plane_rotation_matrix
 NEAR_COLOR = (230, 70, 40)     # 관찰자에 가까운 쪽(w 큼): 붉은색
 FAR_COLOR = (40, 110, 230)     # 관찰자에서 먼 쪽(w 작음): 푸른색
 BASE_COLOR = (20, 20, 20)      # 깊이 색상을 끌 때의 단색
+SECTION_COLOR = (30, 150, 90)  # 단면 다면체의 색
+
+DISPLAY_MODES = ("projection", "section")
 
 
 def _check_color(name, color):
@@ -103,6 +107,8 @@ class Scene(object):
     camera:          Camera4D 관찰자 (기본: 원점, 단위 방향 -> 관찰자 좌표 = 월드 좌표)
     camera_motion:   RotationMotion. 관찰자가 시간에 따라 target 주위를 돈다 (관찰자 축 기준)
     object_orientation: 시간과 무관하게 도형에 먼저 적용할 회전 행렬 (수동 조작용, 기본: 단위행렬)
+    section_offset:  None이면 투영해서 그린다. 숫자이면 관찰자 좌표의 초평면
+                     w = (도형 중심의 w) + section_offset 으로 자른 3차원 단면을 그린다
     projection:      OrthographicProjection 또는 PerspectiveProjection (기본: 직교)
     scale:           투영 결과에 곱할 배율 (Rhino 단위에 맞추기 위함)
     depth_coloring:  True이면 w 깊이에 따라 FAR_COLOR -> NEAR_COLOR로 색을 칠한다
@@ -112,14 +118,15 @@ class Scene(object):
     def __init__(self, polytope, motion=None, projection=None, scale=1.0,
                  depth_coloring=True, show_vertices=True,
                  near_color=NEAR_COLOR, far_color=FAR_COLOR, base_color=BASE_COLOR,
-                 camera=None, camera_motion=None, object_orientation=None):
-        if not isinstance(polytope, Polytope):
-            raise TypeError("The polytope must be an instance of Polytope.")
+                 camera=None, camera_motion=None, object_orientation=None,
+                 section_offset=None, section_color=SECTION_COLOR):
         self.scale = _check_number("scale", scale)
         if self.scale <= 0:
             raise ValueError("Scale must be positive.")
 
-        self.polytope = polytope
+        self.set_polytope(polytope)
+        self.set_section(section_offset)
+        self.section_color = _check_color("section_color", section_color)
         self.set_motion(motion)
         self.set_projection(projection)
         self.set_camera(camera)
@@ -131,11 +138,23 @@ class Scene(object):
         self.far_color = _check_color("far_color", far_color)
         self.base_color = _check_color("base_color", base_color)
 
-        # 회전 중심(무게중심)과, 회전해도 변하지 않는 w 범위(색상 기준)
+    # ------------------------------------------------------------ 설정 변경 (조작 UI용)
+
+    # 그릴 도형을 바꾼다. 회전 중심(무게중심)과 색상 기준 반지름도 다시 계산한다
+    def set_polytope(self, polytope):
+        if not isinstance(polytope, Polytope):
+            raise TypeError("The polytope must be an instance of Polytope.")
+        self.polytope = polytope
         self.pivot = polytope.centroid() if polytope.vertices else Point4D([0, 0, 0, 0])
         self.radius = max([v.distance_to(self.pivot) for v in polytope.vertices] or [0.0])
 
-    # ------------------------------------------------------------ 설정 변경 (조작 UI용)
+    # None: 투영, 숫자: 도형 중심에서 관찰자 w 방향으로 그만큼 떨어진 초평면의 단면
+    def set_section(self, offset):
+        self.section_offset = None if offset is None else _check_number("section_offset", offset)
+
+    @property
+    def display(self):
+        return "projection" if self.section_offset is None else "section"
 
     def set_motion(self, motion):
         if motion is not None and not isinstance(motion, RotationMotion):
@@ -218,7 +237,10 @@ class Scene(object):
     def frame(self, t=0.0):
         camera = self.camera_at(t)
         view = camera.to_view(self.posed_polytope(t))
-        center = camera.to_view_point(self.pivot).data[3]
+        center_view = camera.to_view_point(self.pivot)
+        if self.section_offset is not None:
+            return self._section_frame(view, center_view)
+        center = center_view.data[3]
         result = self.projection.project(view)
 
         lines = []
@@ -227,8 +249,16 @@ class Scene(object):
             lines.append((self._scaled(s.start), self._scaled(s.end), color))
 
         points = []
-        if self.show_vertices:
+        if self.show_vertices and self.polytope.draw_vertices:
             for v in view.vertices:
                 if self.projection.is_visible(v):
                     points.append((self._scaled(self.projection.project_point(v)), self.color_at(v.data[3], center)))
         return Frame(lines, points)
+
+    # 단면 모드의 프레임: 단면 다면체의 모서리와 꼭짓점
+    def _section_frame(self, view, center_view):
+        segments, points = self.polytope.section(view, center_view, center_view.data[3] + self.section_offset)
+        color = self.section_color
+        lines = [(self._scaled(a), self._scaled(b), color) for a, b in segments]
+        dots = [(self._scaled(p), color) for p in points] if self.show_vertices else []
+        return Frame(lines, dots)

@@ -115,12 +115,40 @@ def _check_camera():
     assert len(orbit.frame(2.0).lines) == 32, "camera motion frame"
 
 
+def _check_shapes():
+    from fourd.shapes import build_shape
+    expected = {"5-cell": (5, 10, 10), "16-cell": (8, 24, 32), "24-cell": (24, 96, 96)}
+    for name, (v, e, f) in sorted(expected.items()):
+        shape = build_shape(name, 2.0)
+        counts = (shape.vertex_count(), shape.edge_count(), shape.face_count())
+        assert counts == (v, e, f), "{} counts {}".format(name, counts)
+    big = build_shape("600-cell", 2.0)
+    assert (big.vertex_count(), big.edge_count()) == (120, 720), "600-cell counts"
+    assert len(build_shape("hypersphere", 2.0).edges) > 0, "hypersphere"
+
+
+def _check_section():
+    from fourd.polytope import Tesseract
+    from fourd.scene import Scene
+    from fourd.shapes import Hexadecachoron, Hypersphere
+    cube = Scene(Tesseract(), section_offset=0.0).frame()
+    assert (len(cube.points), len(cube.lines)) == (8, 12), "tesseract section {}".format(cube)
+    octa = Scene(Hexadecachoron(1.0), section_offset=0.0).frame()
+    assert (len(octa.points), len(octa.lines)) == (6, 12), "16-cell section {}".format(octa)
+    sphere = Scene(Hypersphere(2.0), section_offset=1.0).frame()
+    radius = (4 - 1) ** 0.5
+    for a, b, _ in sphere.lines:
+        assert _close(sum(c * c for c in a) ** 0.5, radius, 1e-6), "hypersphere section radius"
+
+
 CHECKS = [
     ("tesseract: 16 vertices, 32 edges, equal edge lengths", _check_tesseract_structure),
     ("rotation: orthogonal, det +1, preserves distance, 2*pi restores", _check_rotation),
     ("projection: reference values and near-plane clipping", _check_projection),
     ("scene: prototype frame and perspective animation", _check_scene),
     ("camera: view/world inverse, observer rotation = inverse object rotation", _check_camera),
+    ("shapes: 5/16/24/600-cell counts, hypersphere", _check_shapes),
+    ("section: tesseract -> cube, 16-cell -> octahedron, hypersphere -> sphere", _check_section),
 ]
 
 

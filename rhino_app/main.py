@@ -26,6 +26,9 @@ CONFIG = {
     # "animate": False,
     # "observer_angles": {"zw": 45},    # 관찰자 방향 (도)
     # "observer_speed": 0.2,            # 관찰자가 observer_plane에서 저절로 돈다
+    # "shape": "24-cell",               # 5-cell, 16-cell, 24-cell, 600-cell, duoprism, hypersphere, custom
+    # "display": "section",             # 3차원 단면 보기
+    # "custom_shape": "examples/shapes/cubic_pyramid.json",
 }
 
 
@@ -81,7 +84,8 @@ def main():
     animator = controller.Animator(scene, conduit, config["fps"], start_time)
     controller.register(animator)
 
-    description = "{} projection, {} plane".format(config["projection"], config["rotation_plane"])
+    description = "{}, {} {}, {} plane".format(config["shape"], config["projection"], config["display"],
+                                               config["rotation_plane"])
     if config["animate"]:
         animator.start()
     if config["show_panel"]:
