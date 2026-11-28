@@ -140,3 +140,31 @@ class Rotation4D(object):
         if not isinstance(point, Point4D):
             raise TypeError("The input must be an instance of Point4D.")
         return self._matrix * point
+
+
+# 여섯 좌표 회전 평면 (조작 UI와 plane_rotation_matrix에서 쓰는 고정 순서)
+PLANES = ("xy", "xz", "xw", "yz", "yw", "zw")
+
+
+def plane_rotation_matrix(angles):
+    """
+    좌표 평면별 각도(라디안) dict -> 하나의 회전 행렬.
+
+    예: plane_rotation_matrix({"xw": 0.5, "yz": -0.2})
+    PLANES 순서대로 적용한다(먼저 xy, 마지막에 zw). 즉 R = R_zw * ... * R_xy.
+    4D 회전은 교환법칙이 성립하지 않으므로 순서가 결과에 영향을 준다.
+    빠진 평면은 0으로 본다.
+    """
+    if not isinstance(angles, dict):
+        raise TypeError("Angles must be a dict like {'xw': 0.5}.")
+    unknown = [p for p in angles if p not in PLANES]
+    if unknown:
+        raise ValueError("Unknown rotation planes: {}".format(", ".join(sorted(unknown))))
+    result = Matrix4D.identity()
+    for plane in PLANES:
+        angle = angles.get(plane, 0.0)
+        if not isinstance(angle, (int, float)) or isinstance(angle, bool):
+            raise TypeError("Angle for plane {} must be a number.".format(plane))
+        if angle:
+            result = Rotation4D.coordinate_plane(plane, angle).get_rotation_matrix() * result
+    return result

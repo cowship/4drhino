@@ -94,11 +94,33 @@ def _check_scene():
         assert all(abs(c) < 1e6 for c in bounds[0] + bounds[1]), "perspective bounds"
 
 
+def _check_camera():
+    from fourd.camera import Camera4D
+    from fourd.geometry import Point4D
+    from fourd.polytope import Tesseract
+    from fourd.rotation import Rotation4D
+    from fourd.scene import RotationMotion, Scene
+    camera = Camera4D.from_plane_angles({"xw": 0.4, "yz": -1.2}, Point4D([1, 2, -1, 0.5]))
+    p = Point4D([0.3, -4, 2, 1])
+    back = camera.to_world_point(camera.to_view_point(p))
+    assert all(_close(a, b) for a, b in zip(back.data, p.data)), "view/world inverse"
+    # 관찰자를 R만큼 돌린 장면 == 도형을 R^-1만큼 돌린 장면
+    observer = Scene(Tesseract(), camera=Camera4D.from_plane_angles({"xw": 0.8}))
+    turned = Scene(Tesseract(), object_orientation=Rotation4D.coordinate_plane("xw", -0.8).get_rotation_matrix())
+    a = sorted(observer.frame().points)
+    b = sorted(turned.frame().points)
+    for (pa, ca), (pb, cb) in zip(a, b):
+        assert all(_close(x, y) for x, y in zip(pa, pb)) and ca == cb, "observer vs object rotation"
+    orbit = Scene(Tesseract(), camera_motion=RotationMotion.coordinate_plane("zw", 0.5))
+    assert len(orbit.frame(2.0).lines) == 32, "camera motion frame"
+
+
 CHECKS = [
     ("tesseract: 16 vertices, 32 edges, equal edge lengths", _check_tesseract_structure),
     ("rotation: orthogonal, det +1, preserves distance, 2*pi restores", _check_rotation),
     ("projection: reference values and near-plane clipping", _check_projection),
     ("scene: prototype frame and perspective animation", _check_scene),
+    ("camera: view/world inverse, observer rotation = inverse object rotation", _check_camera),
 ]
 
 

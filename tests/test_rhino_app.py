@@ -6,6 +6,7 @@ Rhino가 없는 환경에서 실행하므로 Rhino, System.Drawing, scriptcontex
 실제 Rhino 화면 확인은 Rhino 7에서 직접 해야 한다.
 """
 import importlib
+import math
 import sys
 import types
 
@@ -74,6 +75,81 @@ class FakeUITimer(object):
         self.started = False
 
 
+class FakeControl(object):
+    """Eto 컨트롤 흉내: 속성은 자유롭게 설정, 이벤트는 FakeEvent."""
+    EVENTS = ("Click", "ValueChanged", "SelectedIndexChanged", "Closed")
+
+    def __init__(self):
+        for name in self.EVENTS:
+            setattr(self, name, FakeEvent())
+        self.Enabled = True
+
+
+class FakeSlider(FakeControl):
+    def __init__(self):
+        FakeControl.__init__(self)
+        self._value = 0
+        self.MinValue, self.MaxValue = 0, 100
+
+    @property
+    def Value(self):
+        return self._value
+
+    @Value.setter
+    def Value(self, value):
+        # 실제 Eto처럼 값이 바뀌면 ValueChanged를 부른다
+        changed = value != self._value
+        self._value = value
+        if changed:
+            self.ValueChanged.fire(self, None)
+
+    def drag(self, value):
+        self.Value = value
+
+
+class FakeDropDown(FakeControl):
+    def __init__(self):
+        FakeControl.__init__(self)
+        self._index = -1
+        self.DataStore = []
+
+    @property
+    def SelectedIndex(self):
+        return self._index
+
+    @SelectedIndex.setter
+    def SelectedIndex(self, value):
+        changed = value != self._index
+        self._index = value
+        if changed:
+            self.SelectedIndexChanged.fire(self, None)
+
+
+class FakeLayout(object):
+    def __init__(self):
+        self.rows = []
+
+    def AddRow(self, *controls):
+        self.rows.append(controls)
+
+
+class FakeForm(FakeControl):
+    instances = []
+
+    def __init__(self):
+        FakeControl.__init__(self)
+        self.shown = False
+        self.closed = False
+        FakeForm.instances.append(self)
+
+    def Show(self):
+        self.shown = True
+
+    def Close(self):
+        self.closed = True
+        self.Closed.fire(self, None)
+
+
 class FakeDisplay(object):
     def __init__(self):
         self.lines = []
@@ -127,11 +203,24 @@ def rhino(monkeypatch):
     eto = types.ModuleType("Eto")
     eto_forms = types.ModuleType("Eto.Forms")
     eto_forms.UITimer = FakeUITimer
+    eto_forms.Form = FakeForm
+    eto_forms.DynamicLayout = FakeLayout
+    eto_forms.Label = FakeControl
+    eto_forms.Button = FakeControl
+    eto_forms.Slider = FakeSlider
+    eto_forms.DropDown = FakeDropDown
     eto.Forms = eto_forms
+    eto_drawing = types.ModuleType("Eto.Drawing")
+    eto_drawing.Size = lambda w, h: (w, h)
+    eto_drawing.Padding = lambda p: p
+    eto.Drawing = eto_drawing
     FakeUITimer.instances = []
+    FakeForm.instances = []
+    rhino_mod.UI = types.SimpleNamespace(RhinoEtoApp=types.SimpleNamespace(MainWindow="main-window"))
 
     for name, module in (("Rhino", rhino_mod), ("System", system), ("System.Drawing", drawing),
-                         ("scriptcontext", sc), ("Eto", eto), ("Eto.Forms", eto_forms)):
+                         ("scriptcontext", sc), ("Eto", eto), ("Eto.Forms", eto_forms),
+                         ("Eto.Drawing", eto_drawing)):
         monkeypatch.setitem(sys.modules, name, module)
 
     state.sticky = sc.sticky
@@ -355,3 +444,245 @@ def test_switch_from_playing_to_static(rhino, capsys):
     assert not static.running and static.t == 1.0
     out = capsys.readouterr().out
     assert "static frame at t = 1.0" in out and "paused" not in out
+
+
+# ---------------------------------------------------------------- scene_config: 관찰자 설정
+
+def test_config_observer_and_object_angles():
+    import math as _m
+    from fourd.camera import Camera4D
+    from fourd.rotation import Rotation4D
+    from rhino_app import scene_config
+    scene = scene_config.build_scene(scene_config.merged_config(
+        {"observer_angles": {"zw": 90}, "object_angles": {"xy": 45}}))
+    expected = Camera4D.from_plane_angles({"zw": _m.pi / 2})
+    for row, exp in zip(scene.camera.orientation.data, expected.orientation.data):
+        assert row == pytest.approx(exp)
+    manual = Rotation4D.coordinate_plane("xy", _m.pi / 4).get_rotation_matrix()
+    for row, exp in zip(scene.object_orientation.data, manual.data):
+        assert row == pytest.approx(exp)
+    assert scene.camera_motion is None
+
+
+def test_config_observer_motion():
+    from rhino_app import scene_config
+    scene = scene_config.build_scene(scene_config.merged_config({"observer_speed": 0.4, "observer_plane": "yw"}))
+    assert scene.camera_motion.speed1 == 0.4
+    bounds = scene_config.motion_bounds(scene)
+    assert bounds is not None
+
+
+def test_config_invalid_angles():
+    from rhino_app import scene_config
+    with pytest.raises(ValueError):
+        scene_config.build_scene(scene_config.merged_config({"observer_angles": {"wq": 10}}))
+    with pytest.raises(TypeError):
+        scene_config.build_scene(scene_config.merged_config({"object_angles": {"xw": "10"}}))
+    with pytest.raises(ValueError):
+        scene_config.build_scene(scene_config.merged_config({"observer_plane": "ww"}))
+
+
+# ---------------------------------------------------------------- controls (순수 Python)
+
+def _controls(overrides=None):
+    from rhino_app import controls, scene_config
+    config = scene_config.merged_config(overrides)
+    scene = scene_config.build_scene(config)
+    return scene, controls.ViewControls(scene, config)
+
+
+def _vertices(scene, t):
+    return [v.data for v in scene.posed_polytope(t).vertices]
+
+
+def test_controls_motion_change_is_continuous():
+    scene, c = _controls({"speed": 0.8, "object_angles": {"yz": 20}})
+    before = _vertices(scene, 1.7)
+    c.set_motion(1.7, plane="yw", speed=-0.5)
+    after = _vertices(scene, 1.7)
+    for a, b in zip(before, after):
+        assert a == pytest.approx(b)
+    # 이후에는 새 평면/속도로 돈다
+    assert scene.motion.start_time == 1.7 and scene.motion.speed1 == -0.5
+    assert c.motion_plane == "yw"
+
+
+def test_controls_object_angle_slider():
+    from fourd.rotation import Rotation4D
+    scene, c = _controls({"speed": 0.0})
+    c.set_object_angle("xw", 90)
+    expected = Rotation4D.coordinate_plane("xw", math.pi / 2).get_rotation_matrix()
+    for row, exp in zip(scene.object_orientation.data, expected.data):
+        assert row == pytest.approx(exp, abs=1e-12)
+
+
+def test_controls_reset_object():
+    scene, c = _controls({"speed": 1.0})
+    c.set_object_angle("xy", 30)
+    c.set_motion(2.0, speed=0.5)
+    c.reset_object(3.0)
+    assert all(a == 0 for a in c.object_angles.values())
+    # 시각 3.0에서 처음 모습
+    from rhino_app import scene_config
+    fresh = scene_config.build_scene(scene_config.merged_config({"speed": 0.0}))
+    for a, b in zip(_vertices(scene, 3.0), _vertices(fresh, 0.0)):
+        assert a == pytest.approx(b)
+
+
+def test_controls_observer_does_not_move_object():
+    scene, c = _controls()
+    before = _vertices(scene, 0.9)
+    c.set_observer_angle("zw", 60)
+    assert _vertices(scene, 0.9) == before
+    assert scene.camera.orientation.data != [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]
+    c.reset_observer()
+    for row, exp in zip(scene.camera.orientation.data, [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]):
+        assert row == pytest.approx(exp)
+
+
+def test_controls_projection():
+    from fourd.projection import OrthographicProjection, PerspectiveProjection
+    scene, c = _controls()
+    c.set_projection(mode="perspective")
+    assert isinstance(scene.projection, PerspectiveProjection)
+    c.set_projection(eye_distance=6.5)
+    assert scene.projection.eye_distance == 6.5
+    c.set_projection(mode="orthographic")
+    assert isinstance(scene.projection, OrthographicProjection)
+    assert c.eye_distance == 6.5
+    with pytest.raises(ValueError):
+        c.set_projection(mode="fisheye")
+    with pytest.raises(ValueError):
+        c.set_projection(mode="perspective", eye_distance=-1)
+    assert c.projection_mode == "orthographic"   # 실패하면 바뀌지 않는다
+
+
+def test_controls_invalid():
+    _, c = _controls()
+    with pytest.raises(ValueError):
+        c.set_object_angle("ww", 1)
+    with pytest.raises(TypeError):
+        c.set_observer_angle("xw", "1")
+    with pytest.raises(ValueError):
+        c.set_motion(0.0, plane="qq")
+
+
+# ---------------------------------------------------------------- panel (가짜 Eto)
+
+def _panel(rhino):
+    return rhino.sticky["fourd.panel"]
+
+
+def test_first_run_opens_panel(rhino):
+    run_main()
+    panel = _panel(rhino)
+    assert panel.form.shown and panel.form.Owner == "main-window"
+    assert panel.play_button.Text == "Pause"
+    assert set(panel.object_sliders) == set(panel.observer_sliders) == {"xy", "xz", "xw", "yz", "yw", "zw"}
+
+
+def test_panel_disabled_by_config(rhino):
+    run_main({"show_panel": False})
+    assert "fourd.panel" not in rhino.sticky
+
+
+def test_panel_play_pause(rhino):
+    run_main()
+    panel = _panel(rhino)
+    animator = rhino.sticky["fourd.animator"]
+    panel.play_button.Click.fire(panel.play_button, None)
+    assert not animator.running and panel.play_button.Text == "Play"
+    panel.play_button.Click.fire(panel.play_button, None)
+    assert animator.running and panel.play_button.Text == "Pause"
+
+
+def test_rerun_pause_updates_panel(rhino):
+    run_main()
+    run_main()
+    assert _panel(rhino).play_button.Text == "Play"
+
+
+def test_panel_observer_slider_redraws_when_paused(rhino):
+    run_main({"animate": False})
+    panel = _panel(rhino)
+    conduit = rhino.sticky["fourd.conduit"]
+    before = [(l.From.X, l.From.Y, l.From.Z) for l, _ in conduit.lines]
+    redraws = rhino.redraws
+    slider, label = panel.observer_sliders["xw"]
+    slider.drag(90)
+    after = [(l.From.X, l.From.Y, l.From.Z) for l, _ in conduit.lines]
+    assert rhino.redraws > redraws
+    assert before != after
+    assert label.Text == "90"
+    assert panel.controls.observer_angles["xw"] == 90
+
+
+def test_panel_projection_and_eye(rhino):
+    run_main()
+    panel = _panel(rhino)
+    scene = rhino.sticky["fourd.animator"].scene
+    assert not panel.eye_slider.Enabled
+    panel.projection_dropdown.SelectedIndex = 1
+    # main.py가 모듈 캐시를 지우므로 isinstance 대신 클래스 이름으로 확인
+    assert type(scene.projection).__name__ == "PerspectiveProjection"
+    assert panel.eye_slider.Enabled
+    panel.eye_slider.drag(80)
+    assert scene.projection.eye_distance == pytest.approx(8.0)
+    assert panel.eye_label.Text == "8.0"
+
+
+def test_panel_motion_controls(rhino):
+    run_main()
+    panel = _panel(rhino)
+    scene = rhino.sticky["fourd.animator"].scene
+    panel.motion_dropdown.SelectedIndex = 0     # xy
+    assert panel.controls.motion_plane == "xy"
+    panel.speed_slider.drag(-150)
+    assert scene.motion.speed1 == pytest.approx(-1.5)
+    assert panel.speed_label.Text == "-1.50"
+
+
+def test_panel_reset_buttons(rhino):
+    run_main({"animate": False})
+    panel = _panel(rhino)
+    panel.object_sliders["xy"][0].drag(40)
+    panel.observer_sliders["yw"][0].drag(-30)
+    for row in panel.form.Content.rows:
+        for control in row:
+            if getattr(control, "Text", None) in ("Reset object", "Reset observer"):
+                control.Click.fire(control, None)
+    assert panel.object_sliders["xy"][0].Value == 0
+    assert panel.observer_sliders["yw"][0].Value == 0
+    assert all(a == 0 for a in panel.controls.object_angles.values())
+    assert all(a == 0 for a in panel.controls.observer_angles.values())
+
+
+def test_panel_error_is_reported_once(rhino, capsys):
+    run_main({"animate": False})
+    panel = _panel(rhino)
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("bad")
+    panel.controls.set_projection = boom
+    panel.eye_slider.drag(50)
+    panel.eye_slider.drag(60)
+    assert capsys.readouterr().out.count("fourd panel error: bad") == 1
+
+
+def test_rebuild_and_clear_close_panel(rhino):
+    run_main()
+    first = _panel(rhino)
+    run_main()          # 일시정지: 패널 유지
+    assert _panel(rhino) is first and not first.form.closed
+    run_main()          # 다시 만들기: 새 패널
+    assert first.form.closed and _panel(rhino) is not first
+    second = _panel(rhino)
+    load_script("clear").main()
+    assert second.form.closed and "fourd.panel" not in rhino.sticky
+
+
+def test_user_closing_panel_forgets_it(rhino):
+    run_main()
+    panel = _panel(rhino)
+    panel.form.Close()
+    assert "fourd.panel" not in rhino.sticky

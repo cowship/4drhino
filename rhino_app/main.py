@@ -4,7 +4,7 @@
 
 실행:  _RunPythonScript <repo>/rhino_app/main.py
 
-  - 처음 실행: 장면을 만들고 재생한다
+  - 처음 실행: 장면을 만들고 재생한다. 조작 패널(도형 회전, 관찰자 회전, 투영)이 열린다
   - 재생 중 다시 실행: 일시정지
   - 일시정지 상태에서 다시 실행: 아래 CONFIG를 다시 읽어 장면을 새로 만들고 이어서 재생
   - CONFIG의 animate가 False이면: 재생 중이었더라도 멈추고 start_time 시점의 정지 화면을 그린다
@@ -24,6 +24,8 @@ CONFIG = {
     # "rotation_plane": "xw",
     # "speed": 0.6,
     # "animate": False,
+    # "observer_angles": {"zw": 45},    # 관찰자 방향 (도)
+    # "observer_speed": 0.2,            # 관찰자가 observer_plane에서 저절로 돈다
 }
 
 
@@ -45,7 +47,7 @@ def _setup_paths():
 
 def main():
     _setup_paths()
-    from rhino_app import controller, renderer, scene_config
+    from rhino_app import controller, controls, panel, renderer, scene_config
 
     config = scene_config.merged_config(CONFIG)
     previous = controller.current()
@@ -54,6 +56,7 @@ def main():
     # (정지 화면 모드이면 재생 중이었더라도 멈추고 정지 화면을 다시 그린다)
     if config["animate"] and previous is not None and previous.running:
         previous.stop()
+        panel.refresh_current()
         print("fourd: paused at t = {:.2f} s (run again to resume, clear.py to remove)".format(previous.t))
         return
 
@@ -69,6 +72,7 @@ def main():
     frame = scene.frame(start_time)
 
     controller.stop_current()
+    panel.close_current()
     conduit = renderer.show(frame, config["line_thickness"], config["point_radius"])
 
     if config["zoom_to_fit"] and first_show:
@@ -80,6 +84,9 @@ def main():
     description = "{} projection, {} plane".format(config["projection"], config["rotation_plane"])
     if config["animate"]:
         animator.start()
+    if config["show_panel"]:
+        panel.show_new(animator, controls.ViewControls(scene, config))
+    if config["animate"]:
         print("fourd: playing ({}). Run again to pause.".format(description))
     else:
         print("fourd: static frame at t = {} s ({}).".format(start_time, description))

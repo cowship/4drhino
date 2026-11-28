@@ -180,3 +180,104 @@ def test_scene_invalid_arguments():
 def test_empty_polytope_scene():
     frame = Scene(Polytope([], [])).frame()
     assert frame.lines == [] and frame.points == []
+
+
+# 관찰자 (Phase 4) 테스트
+
+from fourd.camera import Camera4D  # noqa: E402
+from fourd.rotation import Rotation4D  # noqa: E402
+
+
+def _frame_coords(frame):
+    return sorted(tuple(round(c, 9) for c in p) for p, _ in frame.points)
+
+
+def test_default_camera_keeps_previous_behavior():
+    scene = Scene(Tesseract(), RotationMotion.coordinate_plane("xw", 0.5))
+    explicit = Scene(Tesseract(), RotationMotion.coordinate_plane("xw", 0.5), camera=Camera4D())
+    assert _frame_coords(scene.frame(1.0)) == _frame_coords(explicit.frame(1.0))
+    assert scene.color_at(2.0) == NEAR_COLOR
+
+
+def test_observer_rotation_equals_inverse_object_rotation():
+    # 관찰자를 xw로 a만큼 돌린 장면 == 도형을 xw로 -a만큼 돌린 장면
+    a = 0.8
+    observer = Scene(Tesseract(), camera=Camera4D.from_plane_angles({"xw": a}))
+    turned = Scene(Tesseract(), object_orientation=Rotation4D.coordinate_plane("xw", -a).get_rotation_matrix())
+    assert _frame_coords(observer.frame()) == _frame_coords(turned.frame())
+    assert [c for _, c in sorted(observer.frame().points)] == [c for _, c in sorted(turned.frame().points)]
+
+
+def test_object_and_observer_rotation_are_independent():
+    scene = Scene(Tesseract(), RotationMotion.coordinate_plane("xy", 1.0))
+    scene.set_observer_angles({"zw": 0.7})
+    before = scene.posed_polytope(0.5)
+    scene.set_observer_angles({"zw": -1.3})
+    after = scene.posed_polytope(0.5)
+    # 관찰자를 바꿔도 월드 좌표의 도형은 그대로
+    assert [v.data for v in before.vertices] == [v.data for v in after.vertices]
+
+
+def test_object_angles_apply_before_motion():
+    scene = Scene(Tesseract(), RotationMotion.coordinate_plane("xw", 1.0))
+    scene.set_object_angles({"yz": 0.4})
+    motion = Rotation4D.coordinate_plane("xw", 0.3).get_rotation_matrix()
+    manual = Rotation4D.coordinate_plane("yz", 0.4).get_rotation_matrix()
+    expected = Tesseract().transform(motion * manual)
+    posed = scene.posed_polytope(0.3)
+    for v, w in zip(posed.vertices, expected.vertices):
+        assert v.data == pytest.approx(w.data)
+
+
+def test_camera_motion_rotates_observer_over_time():
+    scene = Scene(Tesseract(), camera_motion=RotationMotion.coordinate_plane("xw", 1.0))
+    camera = scene.camera_at(0.5)
+    expected = Camera4D.from_plane_angles({"xw": 0.5})
+    for row, exp in zip(camera.orientation.data, expected.orientation.data):
+        assert row == pytest.approx(exp)
+    assert scene.camera_at(0.0) is scene.camera or scene.camera_at(0.0).orientation.data[0] == pytest.approx([1, 0, 0, 0])
+
+
+def test_camera_target_centers_view():
+    from fourd.geometry import Point4D
+    t = Tesseract(center=Point4D([5, 0, 0, 3]))
+    scene = Scene(t, camera=Camera4D(target=Point4D([5, 0, 0, 3])))
+    lower, upper = scene.frame().bounds()
+    assert lower == pytest.approx((-1, -1, -1))
+    assert upper == pytest.approx((1, 1, 1))
+    # 깊이 색 기준도 관찰자 좌표의 도형 중심(w = 0)
+    assert scene.color_at(0.0) == scene.color_at(0.0, 0.0)
+
+
+def test_depth_color_follows_observer():
+    # 관찰자가 xw로 90도 돌면 월드 -x 쪽이 관찰자에 가깝다 (관찰자 w축 = 월드 -x)
+    scene = Scene(Tesseract(), camera=Camera4D.from_plane_angles({"xw": math.pi / 2}),
+                  show_vertices=True)
+    frame = scene.frame()
+    view = scene.to_view_space(scene.posed_polytope(0.0))
+    for v, (_, color) in zip(view.vertices, frame.points):
+        assert color == scene.color_at(v.data[3], 0.0)
+    world_x_neg = Scene(Tesseract()).posed_polytope(0.0).vertices[0]
+    assert scene.camera.to_view_point(world_x_neg).data[3] == pytest.approx(-world_x_neg.data[0])
+
+
+def test_perspective_with_rotated_observer_clips_consistently():
+    scene = Scene(Tesseract(), projection=PerspectiveProjection(1.5, 0.1),
+                  camera=Camera4D.from_plane_angles({"yw": 0.5}))
+    frame = scene.frame()
+    assert 0 < len(frame.lines) <= 32
+
+
+def test_scene_setters_validate():
+    scene = Scene(Tesseract())
+    with pytest.raises(TypeError):
+        scene.set_camera("camera")
+    with pytest.raises(TypeError):
+        scene.set_camera_motion("motion")
+    with pytest.raises(TypeError):
+        scene.set_projection("perspective")
+    with pytest.raises(ValueError):
+        scene.set_object_angles({"ww": 1.0})
+    from fourd.matrix import Matrix4D
+    with pytest.raises(ValueError):
+        scene.set_object_orientation(2 * Matrix4D.identity())

@@ -5,16 +5,18 @@
 Rhino에 의존하지 않는다. 렌더러는 Scene.frame(t)이 돌려준 Frame을 그리기만 한다.
 
 파이프라인:
-    도형 --(중심 기준 회전, 시간 t)--> 월드 좌표
-         --(관찰자 변환: Phase 4 camera 자리)--> 관찰자 좌표
+    도형 --(중심 기준 회전: 수동 방향 object_orientation, 그다음 시간 t의 motion)--> 월드 좌표
+         --(관찰자 변환: camera, 시간 t의 camera_motion)--> 관찰자 좌표
          --(투영 4D -> 3D)--> 선분
          --(배율, w 깊이 색상)--> Frame
 """
 
+from .camera import Camera4D
 from .geometry import Point4D, Vector4D
+from .matrix import Matrix4D
 from .polytope import Polytope
 from .projection import OrthographicProjection, Projection
-from .rotation import Rotation4D
+from .rotation import Rotation4D, plane_rotation_matrix
 
 # 기본 색상 (R, G, B)
 NEAR_COLOR = (230, 70, 40)     # 관찰자에 가까운 쪽(w 큼): 붉은색
@@ -41,25 +43,27 @@ class RotationMotion(object):
 
     speed1: 회전 평면에서의 각속도 (rad/s)
     speed2: 그 직교 평면에서의 각속도 (rad/s, 기본값 0 -> 단순 회전)
+    start_time: 회전각이 0인 시각(초). 재생 중에 운동을 바꿀 때 그 시각부터 새로 돌게 한다
     """
 
-    def __init__(self, plane_vector1, plane_vector2, speed1, speed2=0.0):
+    def __init__(self, plane_vector1, plane_vector2, speed1, speed2=0.0, start_time=0.0):
         self.speed1 = _check_number("speed1", speed1)
         self.speed2 = _check_number("speed2", speed2)
+        self.start_time = _check_number("start_time", start_time)
         # 평면 벡터 검증은 Rotation4D에 맡긴다
         Rotation4D(plane_vector1, plane_vector2, 0.0, 0.0)
         self.plane_vector1 = Vector4D(plane_vector1.data)
         self.plane_vector2 = Vector4D(plane_vector2.data)
 
     @classmethod
-    def coordinate_plane(cls, plane, speed1, speed2=0.0):
+    def coordinate_plane(cls, plane, speed1, speed2=0.0, start_time=0.0):
         base = Rotation4D.coordinate_plane(plane, 0.0)
-        return cls(base.u1, base.u2, speed1, speed2)
+        return cls(base.u1, base.u2, speed1, speed2, start_time)
 
     # 시각 t(초)에서의 회전
     def at(self, t):
-        t = _check_number("t", t)
-        return Rotation4D(self.plane_vector1, self.plane_vector2, self.speed1 * t, self.speed2 * t)
+        dt = _check_number("t", t) - self.start_time
+        return Rotation4D(self.plane_vector1, self.plane_vector2, self.speed1 * dt, self.speed2 * dt)
 
 
 class Frame(object):
@@ -96,6 +100,9 @@ class Scene(object):
     """
     polytope:        그릴 도형
     motion:          RotationMotion (None이면 회전하지 않음). 도형의 무게중심을 기준으로 돈다
+    camera:          Camera4D 관찰자 (기본: 원점, 단위 방향 -> 관찰자 좌표 = 월드 좌표)
+    camera_motion:   RotationMotion. 관찰자가 시간에 따라 target 주위를 돈다 (관찰자 축 기준)
+    object_orientation: 시간과 무관하게 도형에 먼저 적용할 회전 행렬 (수동 조작용, 기본: 단위행렬)
     projection:      OrthographicProjection 또는 PerspectiveProjection (기본: 직교)
     scale:           투영 결과에 곱할 배율 (Rhino 단위에 맞추기 위함)
     depth_coloring:  True이면 w 깊이에 따라 FAR_COLOR -> NEAR_COLOR로 색을 칠한다
@@ -104,22 +111,20 @@ class Scene(object):
 
     def __init__(self, polytope, motion=None, projection=None, scale=1.0,
                  depth_coloring=True, show_vertices=True,
-                 near_color=NEAR_COLOR, far_color=FAR_COLOR, base_color=BASE_COLOR):
+                 near_color=NEAR_COLOR, far_color=FAR_COLOR, base_color=BASE_COLOR,
+                 camera=None, camera_motion=None, object_orientation=None):
         if not isinstance(polytope, Polytope):
             raise TypeError("The polytope must be an instance of Polytope.")
-        if motion is not None and not isinstance(motion, RotationMotion):
-            raise TypeError("The motion must be an instance of RotationMotion.")
-        if projection is None:
-            projection = OrthographicProjection()
-        if not isinstance(projection, Projection):
-            raise TypeError("The projection must be a projection instance.")
         self.scale = _check_number("scale", scale)
         if self.scale <= 0:
             raise ValueError("Scale must be positive.")
 
         self.polytope = polytope
-        self.motion = motion
-        self.projection = projection
+        self.set_motion(motion)
+        self.set_projection(projection)
+        self.set_camera(camera)
+        self.set_camera_motion(camera_motion)
+        self.set_object_orientation(object_orientation)
         self.depth_coloring = bool(depth_coloring)
         self.show_vertices = bool(show_vertices)
         self.near_color = _check_color("near_color", near_color)
@@ -128,29 +133,81 @@ class Scene(object):
 
         # 회전 중심(무게중심)과, 회전해도 변하지 않는 w 범위(색상 기준)
         self.pivot = polytope.centroid() if polytope.vertices else Point4D([0, 0, 0, 0])
-        radius = max([v.distance_to(self.pivot) for v in polytope.vertices] or [0.0])
-        self._w_min = self.pivot.data[3] - radius
-        self._w_max = self.pivot.data[3] + radius
+        self.radius = max([v.distance_to(self.pivot) for v in polytope.vertices] or [0.0])
+
+    # ------------------------------------------------------------ 설정 변경 (조작 UI용)
+
+    def set_motion(self, motion):
+        if motion is not None and not isinstance(motion, RotationMotion):
+            raise TypeError("The motion must be an instance of RotationMotion.")
+        self.motion = motion
+
+    def set_projection(self, projection):
+        if projection is None:
+            projection = OrthographicProjection()
+        if not isinstance(projection, Projection):
+            raise TypeError("The projection must be a projection instance.")
+        self.projection = projection
+
+    def set_camera(self, camera):
+        if camera is None:
+            camera = Camera4D()
+        if not isinstance(camera, Camera4D):
+            raise TypeError("The camera must be an instance of Camera4D.")
+        self.camera = camera
+
+    def set_camera_motion(self, motion):
+        if motion is not None and not isinstance(motion, RotationMotion):
+            raise TypeError("The camera motion must be an instance of RotationMotion.")
+        self.camera_motion = motion
+
+    def set_object_orientation(self, matrix):
+        if matrix is None:
+            matrix = Matrix4D.identity()
+        # 직교성 검사는 Camera4D와 같은 규칙을 쓴다
+        Camera4D(orientation=matrix)
+        self.object_orientation = Matrix4D(matrix.data)
+
+    # 좌표 평면별 각도(라디안)로 도형의 수동 방향을 정한다. 예: {"xw": 0.5}
+    def set_object_angles(self, angles):
+        self.object_orientation = plane_rotation_matrix(angles)
+
+    # 좌표 평면별 각도(라디안)로 관찰자 방향을 정한다 (target은 그대로)
+    def set_observer_angles(self, angles):
+        self.camera = self.camera.with_orientation(plane_rotation_matrix(angles))
+
+    # ------------------------------------------------------------ 프레임 계산
 
     # 시각 t에서 회전한 도형(월드 좌표)
     def posed_polytope(self, t):
-        if self.motion is None:
-            return self.polytope
+        matrix = self.object_orientation
+        if self.motion is not None:
+            matrix = self.motion.at(t).get_rotation_matrix() * matrix
         to_origin = Vector4D([-c for c in self.pivot.data])
         back = Vector4D(list(self.pivot.data))
-        matrix = self.motion.at(t).get_rotation_matrix()
         return self.polytope.translate(to_origin).transform(matrix).translate(back)
 
-    # 월드 좌표 -> 관찰자 좌표. Phase 4에서 camera 변환이 들어갈 자리
-    def to_view_space(self, polytope):
-        return polytope
+    # 시각 t의 관찰자
+    def camera_at(self, t=0.0):
+        if self.camera_motion is None:
+            return self.camera
+        return self.camera.rotated(self.camera_motion.at(t))
 
-    # w 깊이에 따른 색
-    def color_at(self, w):
+    # 월드 좌표 -> 시각 t 관찰자 좌표
+    def to_view_space(self, polytope, t=0.0):
+        return self.camera_at(t).to_view(polytope)
+
+    # w 깊이에 따른 색.
+    # center: 도형 중심의 관찰자 좌표 w (기본: 시각 0 관찰자 기준). 색 범위는 center +- radius로,
+    # 어떻게 회전해도 변하지 않는다
+    def color_at(self, w, center=None):
         if not self.depth_coloring:
             return self.base_color
-        span = self._w_max - self._w_min
-        s = 0.5 if span <= 0 else (w - self._w_min) / span
+        if center is None:
+            center = self.camera_at(0.0).to_view_point(self.pivot).data[3]
+        w_min = center - self.radius
+        span = 2.0 * self.radius
+        s = 0.5 if span <= 0 else (w - w_min) / span
         s = max(0.0, min(1.0, s))
         return tuple(int(round(f + (n - f) * s)) for f, n in zip(self.far_color, self.near_color))
 
@@ -159,17 +216,19 @@ class Scene(object):
 
     # 시각 t(초)의 프레임
     def frame(self, t=0.0):
-        view = self.to_view_space(self.posed_polytope(t))
+        camera = self.camera_at(t)
+        view = camera.to_view(self.posed_polytope(t))
+        center = camera.to_view_point(self.pivot).data[3]
         result = self.projection.project(view)
 
         lines = []
         for s in result.segments:
-            color = self.color_at((s.start_w + s.end_w) / 2.0)
+            color = self.color_at((s.start_w + s.end_w) / 2.0, center)
             lines.append((self._scaled(s.start), self._scaled(s.end), color))
 
         points = []
         if self.show_vertices:
             for v in view.vertices:
                 if self.projection.is_visible(v):
-                    points.append((self._scaled(self.projection.project_point(v)), self.color_at(v.data[3])))
+                    points.append((self._scaled(self.projection.project_point(v)), self.color_at(v.data[3], center)))
         return Frame(lines, points)

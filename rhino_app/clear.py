@@ -20,8 +20,9 @@ def main():
         if path not in sys.path:
             sys.path.insert(0, path)
 
-    from rhino_app import controller, renderer
+    from rhino_app import controller, panel, renderer
     controller.stop_current()
+    panel.close_current()
     renderer.clear()
     print("fourd: cleared.")
 
