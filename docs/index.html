@@ -1,0 +1,470 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>4D Sculpture Viewer</title>
+<style>
+  :root {
+    --bg: #f2f2f0;
+    --panel: rgba(255, 255, 255, 0.92);
+    --text: #1d1d1f;
+    --muted: #6b6b70;
+    --accent: #2f6fde;
+    --border: rgba(0, 0, 0, 0.12);
+    --danger: #c0392b;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #17181a;
+      --panel: rgba(32, 33, 36, 0.92);
+      --text: #ececec;
+      --muted: #a0a0a6;
+      --accent: #6aa0ff;
+      --border: rgba(255, 255, 255, 0.14);
+      --danger: #ff7a6b;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 15px/1.45 system-ui, -apple-system, "Segoe UI", "Noto Sans KR", sans-serif; }
+  canvas { display: block; }
+  #panel { position: fixed; top: 16px; left: 16px; max-width: min(380px, calc(100vw - 32px));
+    padding: 16px; border: 1px solid var(--border); border-radius: 14px; background: var(--panel);
+    backdrop-filter: blur(8px); }
+  h1 { margin: 0 0 4px; font-size: 18px; }
+  p { margin: 0 0 12px; color: var(--muted); font-size: 13px; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+  button, label.button, select { font: inherit; font-size: 15px; padding: 10px 14px; border-radius: 10px;
+    border: 1px solid var(--border); background: transparent; color: var(--text); cursor: pointer; }
+  button.primary, label.button { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button:disabled { opacity: 0.4; cursor: default; }
+  select { flex: 1; min-width: 0; }
+  input[type=file] { display: none; }
+  #status { font-size: 13px; color: var(--muted); min-height: 1.4em; margin: 0; }
+  #status.error { color: var(--danger); }
+  details { margin-top: 8px; font-size: 13px; color: var(--muted); }
+  details ul { margin: 6px 0 0; padding-left: 18px; }
+  #drop { position: fixed; inset: 0; display: none; align-items: center; justify-content: center;
+    font-size: 22px; background: rgba(47, 111, 222, 0.18); border: 3px dashed var(--accent); pointer-events: none; }
+  body.dragging #drop { display: flex; }
+</style>
+</head>
+<body>
+<div id="panel">
+  <h1>4D Sculpture Viewer</h1>
+  <p>4drhino에서 내보낸 GLB 조형물을 Meta Quest의 패스스루(AR)나 VR로 봅니다.</p>
+  <div class="row">
+    <label class="button" for="file">GLB 열기</label>
+    <input id="file" type="file">
+    <select id="samples" aria-label="예제">
+      <option value="">예제 선택…</option>
+      <option value="samples/tesseract.glb">테서랙트 (투영)</option>
+      <option value="samples/600-cell.glb">600-cell (투영)</option>
+      <option value="samples/24-cell-section.glb">24-cell (단면)</option>
+    </select>
+  </div>
+  <div class="row">
+    <button id="enter-ar" class="primary" disabled>AR로 보기</button>
+    <button id="enter-vr" disabled>VR로 보기</button>
+    <button id="reset">위치 초기화</button>
+  </div>
+  <p id="status">파일을 열거나 예제를 고르세요.</p>
+  <details>
+    <summary>헤드셋 조작법</summary>
+    <ul>
+      <li>트리거(또는 손 핀치)를 누른 채 움직이기: 조형물을 잡고 옮기기·돌리기</li>
+      <li>양손 트리거를 누른 채 손 사이 벌리기/좁히기: 크기 조절</li>
+      <li>오른쪽 스틱 좌우: 제자리에서 돌리기</li>
+      <li>A 또는 X 버튼: 내 앞 바닥으로 다시 놓기</li>
+      <li>B 또는 Y 버튼: 원래 크기로</li>
+      <li>Meta 버튼 또는 브라우저의 종료 버튼: AR/VR 나가기</li>
+    </ul>
+  </details>
+</div>
+<div id="drop">GLB 파일을 놓으세요</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { XRControllerModelFactory } from 'three/addons/webxr/XRControllerModelFactory.js';
+
+const PLACE_DISTANCE = 1.0;   // XR 시작 시 사용자 앞 거리 (m)
+const MIN_SCALE = 0.05, MAX_SCALE = 20;
+
+const statusEl = document.getElementById('status');
+function setStatus(text, isError) {
+  statusEl.textContent = text;
+  statusEl.classList.toggle('error', !!isError);
+}
+
+// ------------------------------------------------------------ 장면
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.xr.enabled = true;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const desktopBackground = new THREE.Color(getComputedStyle(document.documentElement).getPropertyValue('--bg').trim() || '#f2f2f0');
+scene.background = desktopBackground;
+
+scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8a8a, 2.2));
+const sun = new THREE.DirectionalLight(0xffffff, 1.6);
+sun.position.set(1.5, 3, 2);
+scene.add(sun);
+
+const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.01, 100);
+camera.position.set(1.4, 1.3, 1.8);
+const orbit = new OrbitControls(camera, renderer.domElement);
+orbit.target.set(0, 0.5, 0);
+orbit.enableDamping = true;
+orbit.update();
+
+// 데스크톱 미리보기용 바닥 격자 (XR에서는 숨긴다)
+const grid = new THREE.GridHelper(4, 20, 0x888888, 0xbbbbbb);
+grid.material.transparent = true;
+grid.material.opacity = 0.5;
+scene.add(grid);
+
+// 조형물을 담는 그룹. 잡기/돌리기/크기 조절은 이 그룹에 한다
+const holder = new THREE.Group();
+scene.add(holder);
+
+// 바닥 그림자 (AR에서 조형물이 바닥에 놓인 느낌을 준다)
+const shadow = (() => {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+  g.addColorStop(0, 'rgba(0,0,0,0.45)');
+  g.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, size, size);
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1),
+    new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(canvas), transparent: true, depthWrite: false }));
+  mesh.rotation.x = -Math.PI / 2;
+  mesh.renderOrder = -1;
+  mesh.visible = false;
+  scene.add(mesh);
+  return mesh;
+})();
+
+let model = null;
+let modelFootprint = 1;     // 기본 크기에서 바닥 그림자 지름 (m)
+let mixer = null;
+const clock = new THREE.Clock();
+
+// ------------------------------------------------------------ 불러오기
+
+const loader = new GLTFLoader();
+
+function showModel(gltf, label) {
+  if (model) {
+    holder.remove(model);
+    model.traverse(o => {
+      if (o.geometry) o.geometry.dispose();
+      if (o.material) [].concat(o.material).forEach(m => m.dispose());
+    });
+  }
+  model = gltf.scene;
+  holder.add(model);
+  const box = new THREE.Box3().setFromObject(model);
+  const size = box.getSize(new THREE.Vector3());
+  modelFootprint = Math.max(size.x, size.z) * 1.3;
+
+  mixer = null;
+  if (gltf.animations && gltf.animations.length) {
+    mixer = new THREE.AnimationMixer(model);
+    gltf.animations.forEach(clip => mixer.clipAction(clip).play());
+  }
+  resetPlacement();
+  if (!renderer.xr.isPresenting) frameDesktop(box);
+  setStatus(`${label} — ${size.x.toFixed(2)} × ${size.y.toFixed(2)} × ${size.z.toFixed(2)} m`);
+  updateButtons();
+}
+
+function frameDesktop(box) {
+  const center = box.getCenter(new THREE.Vector3());
+  const radius = box.getBoundingSphere(new THREE.Sphere()).radius || 1;
+  orbit.target.copy(center);
+  const dir = new THREE.Vector3(0.6, 0.45, 0.75).normalize();
+  camera.position.copy(center).addScaledVector(dir, radius * 3.2);
+  orbit.update();
+}
+
+function loadBuffer(buffer, label) {
+  setStatus(`${label} 여는 중…`);
+  const fail = err => setStatus(`${label}: GLB를 읽을 수 없습니다 (${err.message || err})`, true);
+  try {
+    loader.parse(buffer, '', gltf => showModel(gltf, label), fail);
+  } catch (err) {
+    fail(err);   // GLB가 아닌 파일은 parse가 바로 예외를 던진다
+  }
+}
+
+function loadFile(file) {
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => loadBuffer(reader.result, file.name);
+  reader.onerror = () => setStatus(`${file.name}: 파일을 읽을 수 없습니다`, true);
+  reader.readAsArrayBuffer(file);
+}
+
+function loadUrl(url) {
+  const label = decodeURIComponent(url.split('/').pop());
+  setStatus(`${label} 내려받는 중…`);
+  loader.load(url, gltf => showModel(gltf, label), undefined,
+    err => setStatus(`${label}: 불러올 수 없습니다 (${err.message || err})`, true));
+}
+
+document.getElementById('file').addEventListener('change', e => loadFile(e.target.files[0]));
+document.getElementById('samples').addEventListener('change', e => { if (e.target.value) loadUrl(e.target.value); });
+
+// 데스크톱: 끌어다 놓기
+let dragDepth = 0;
+window.addEventListener('dragenter', e => { e.preventDefault(); dragDepth++; document.body.classList.add('dragging'); });
+window.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove('dragging'); } });
+window.addEventListener('dragover', e => e.preventDefault());
+window.addEventListener('drop', e => {
+  e.preventDefault();
+  dragDepth = 0;
+  document.body.classList.remove('dragging');
+  loadFile(e.dataTransfer.files[0]);
+});
+
+// ------------------------------------------------------------ 배치
+
+let needsPlacement = 0;   // 0보다 크면 그만큼 프레임 뒤에 사용자 앞에 놓는다 (머리 위치가 잡힐 때까지)
+
+// 데스크톱: 원점. XR: 다음 프레임에 사용자 앞 바닥으로
+function resetPlacement() {
+  holder.position.set(0, 0, 0);
+  holder.quaternion.identity();
+  if (renderer.xr.isPresenting) needsPlacement = 3;
+}
+
+function resetScale() {
+  holder.scale.setScalar(1);
+}
+
+function placeInFront() {
+  const xrCamera = renderer.xr.getCamera();
+  const head = new THREE.Vector3().setFromMatrixPosition(xrCamera.matrixWorld);
+  const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(
+    new THREE.Quaternion().setFromRotationMatrix(xrCamera.matrixWorld));
+  forward.y = 0;
+  if (forward.lengthSq() < 1e-6) forward.set(0, 0, -1);
+  forward.normalize();
+  holder.position.set(head.x + forward.x * PLACE_DISTANCE, 0, head.z + forward.z * PLACE_DISTANCE);
+  // 조형물의 앞(+z)이 사용자를 향하게
+  holder.rotation.set(0, Math.atan2(-forward.x, -forward.z), 0);
+  needsPlacement = 0;
+}
+
+document.getElementById('reset').addEventListener('click', () => { resetScale(); resetPlacement(); });
+
+// ------------------------------------------------------------ XR 세션
+
+const sessionInit = { optionalFeatures: ['local-floor', 'bounded-floor', 'hand-tracking'] };
+let xrMode = null;
+
+async function startSession(mode) {
+  if (!model) { setStatus('먼저 GLB를 열거나 예제를 고르세요.', true); return; }
+  try {
+    const session = await navigator.xr.requestSession(mode, sessionInit);
+    xrMode = mode;
+    renderer.xr.setReferenceSpaceType('local-floor');
+    await renderer.xr.setSession(session);
+    session.addEventListener('end', onSessionEnd);
+    onSessionStart();
+  } catch (err) {
+    setStatus(`${mode === 'immersive-ar' ? 'AR' : 'VR'}을 시작할 수 없습니다: ${err.message || err}`, true);
+  }
+}
+
+function onSessionStart() {
+  // AR: 카메라 화면(패스스루)이 보이도록 배경을 비운다. VR: 어두운 배경
+  scene.background = xrMode === 'immersive-ar' ? null : new THREE.Color(0x202124);
+  grid.visible = xrMode !== 'immersive-ar';
+  shadow.visible = true;
+  resetScale();
+  resetPlacement();
+}
+
+function onSessionEnd() {
+  xrMode = null;
+  scene.background = desktopBackground;
+  grid.visible = true;
+  shadow.visible = false;
+  releaseAll();
+  resetScale();
+  resetPlacement();
+  if (model) frameDesktop(new THREE.Box3().setFromObject(model));
+}
+
+const arButton = document.getElementById('enter-ar');
+const vrButton = document.getElementById('enter-vr');
+arButton.addEventListener('click', () => startSession('immersive-ar'));
+vrButton.addEventListener('click', () => startSession('immersive-vr'));
+let supported = { ar: false, vr: false };
+
+function updateButtons() {
+  arButton.disabled = !supported.ar || !model;
+  vrButton.disabled = !supported.vr || !model;
+}
+
+async function checkSupport() {
+  if (!navigator.xr) {
+    setStatus(window.isSecureContext
+      ? '이 브라우저는 WebXR을 지원하지 않습니다. 미리보기만 됩니다 (Quest 브라우저에서 열어 주세요).'
+      : 'WebXR은 https 주소에서만 동작합니다. 미리보기만 됩니다.');
+    return;
+  }
+  try { supported.ar = await navigator.xr.isSessionSupported('immersive-ar'); } catch (e) { /* 지원 안 함 */ }
+  try { supported.vr = await navigator.xr.isSessionSupported('immersive-vr'); } catch (e) { /* 지원 안 함 */ }
+  updateButtons();
+}
+
+// ------------------------------------------------------------ 컨트롤러: 잡기, 양손 크기 조절, 스틱 회전
+
+const controllerModels = new XRControllerModelFactory();
+const hands = [0, 1].map(i => {
+  const controller = renderer.xr.getController(i);
+  const grip = renderer.xr.getControllerGrip(i);
+  grip.add(controllerModels.createControllerModel(grip));
+  scene.add(controller, grip);
+
+  // 가리키는 방향 표시
+  const ray = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, -1)]),
+    new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.5 }));
+  ray.scale.z = 0.3;
+  controller.add(ray);
+
+  const hand = { controller, selecting: false, gamepad: null, handedness: null, pressed: {} };
+  controller.addEventListener('connected', e => {
+    hand.gamepad = e.data.gamepad || null;
+    hand.handedness = e.data.handedness;
+    ray.visible = !e.data.hand;   // 손 추적일 때는 선을 숨긴다
+  });
+  controller.addEventListener('disconnected', () => { hand.gamepad = null; endSelect(hand); });
+  controller.addEventListener('selectstart', () => startSelect(hand));
+  controller.addEventListener('selectend', () => endSelect(hand));
+  return hand;
+});
+
+let grabbingHand = null;   // holder를 붙잡고 있는 손 (holder가 그 controller의 자식)
+let twoHand = null;        // { startDistance, startScale }
+
+function handDistance() {
+  const a = new THREE.Vector3().setFromMatrixPosition(hands[0].controller.matrixWorld);
+  const b = new THREE.Vector3().setFromMatrixPosition(hands[1].controller.matrixWorld);
+  return a.distanceTo(b);
+}
+
+function startSelect(hand) {
+  if (!model) return;
+  hand.selecting = true;
+  if (!grabbingHand) {
+    grabbingHand = hand;
+    hand.controller.attach(holder);   // 월드 위치를 유지한 채 손에 붙인다
+  } else if (hands.every(h => h.selecting)) {
+    twoHand = { startDistance: Math.max(handDistance(), 0.01), startScale: holder.scale.x };
+  }
+}
+
+function endSelect(hand) {
+  if (!hand.selecting) return;
+  hand.selecting = false;
+  twoHand = null;
+  if (grabbingHand === hand) {
+    scene.attach(holder);
+    grabbingHand = null;
+    const other = hands.find(h => h !== hand && h.selecting);
+    if (other) { grabbingHand = other; other.controller.attach(holder); }
+  }
+}
+
+function releaseAll() {
+  hands.forEach(h => { h.selecting = false; });
+  if (holder.parent !== scene) scene.attach(holder);
+  grabbingHand = null;
+  twoHand = null;
+}
+
+// 버튼은 누르는 순간 한 번만
+function pressedOnce(hand, index) {
+  const button = hand.gamepad && hand.gamepad.buttons[index];
+  const down = !!(button && button.pressed);
+  const once = down && !hand.pressed[index];
+  hand.pressed[index] = down;
+  return once;
+}
+
+function updateControllers(dt) {
+  if (twoHand) {
+    const scale = THREE.MathUtils.clamp(twoHand.startScale * handDistance() / twoHand.startDistance, MIN_SCALE, MAX_SCALE);
+    holder.scale.setScalar(scale);
+  }
+  for (const hand of hands) {
+    const pad = hand.gamepad;
+    if (!pad) continue;
+    // xr-standard 배치: buttons[4] = A/X, buttons[5] = B/Y, axes[2] = 스틱 좌우
+    if (pressedOnce(hand, 4)) { releaseAll(); resetPlacement(); }
+    if (pressedOnce(hand, 5)) resetScale();
+    const x = pad.axes.length > 2 ? pad.axes[2] : 0;
+    if (hand.handedness === 'right' && Math.abs(x) > 0.15 && !grabbingHand) {
+      holder.rotateY(-x * 1.8 * dt);
+    }
+  }
+}
+
+// ------------------------------------------------------------ 그리기
+
+function render() {
+  const dt = Math.min(clock.getDelta(), 0.1);
+  if (renderer.xr.isPresenting) {
+    if (needsPlacement > 0 && model && --needsPlacement === 0) placeInFront();
+    updateControllers(dt);
+    // 그림자는 조형물 아래 바닥에
+    const p = new THREE.Vector3().setFromMatrixPosition(holder.matrixWorld);
+    const s = new THREE.Vector3().setFromMatrixScale(holder.matrixWorld).x;
+    shadow.position.set(p.x, 0.002, p.z);
+    shadow.scale.setScalar(modelFootprint * s);
+  } else {
+    orbit.update();
+  }
+  if (mixer) mixer.update(dt);
+  renderer.render(scene, camera);
+}
+renderer.setAnimationLoop(render);
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+checkSupport();
+
+// ?src=samples/tesseract.glb 처럼 주소로 바로 열기
+const src = new URLSearchParams(location.search).get('src');
+if (src) loadUrl(src);
+
+// 테스트용
+window.__viewer = { scene, holder, get model() { return model; }, loadUrl };
+</script>
+</body>
+</html>

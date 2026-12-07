@@ -128,12 +128,39 @@ mode the cross-section polyhedron is also added as a translucent closed solid.
 Exported files are sized for VR: the longest side is `export_size` meters (default 1 m), the
 shape is centered and stands on the floor (height 0). GLB is Y-up as glTF requires.
 
-Viewing in VR:
-
-- **Meta Quest**: open the GLB in a WebXR viewer in the Quest browser
-- **Desktop**: Blender (File > Import > glTF), a browser glTF viewer, or Unity with glTFast
+Viewing in VR: see [VR viewer](#vr-viewer-meta-quest) below. On a desktop, Blender
+(File > Import > glTF) or Unity with glTFast also open GLB files.
 
 Sculpture settings go in `CONFIG` too: `bake_tube_radius` and `bake_joint_radius`
 (fractions of the shape's circumradius), `bake_segments` (smoothness), `bake_color_steps`
 (how many depth-color materials), `bake_solid`, `bake_solid_opacity`, `export_size`,
 `export_on_floor`, `export_folder`. `bake.py` has a `BAKE` dict to choose what it makes.
+
+## VR viewer (Meta Quest)
+
+`docs/index.html` is a WebXR viewer for the exported GLB files, published with GitHub Pages at
+**https://cowship.github.io/4drhino/**. It runs in the Meta Quest browser (tested target:
+Quest 3S) and in any desktop browser as a 3D preview.
+
+1. Copy a GLB from `exports/` to the headset: connect it to the PC with USB-C, allow data
+   access in the headset, and copy the file into the Quest's `Download` folder
+   (or upload it to a cloud drive and download it in the Quest browser)
+2. In the Quest browser, open the viewer page and press **GLB 열기** to pick the file,
+   or choose one of the examples
+3. Press **AR로 보기** (passthrough: the sculpture stands on your floor, about 1 m in front of
+   you) or **VR로 보기**
+
+Controls in the headset:
+
+| Input | Action |
+|---|---|
+| Hold trigger (or pinch with hand tracking) and move | Grab, move and turn the sculpture |
+| Hold both triggers and move hands apart/together | Scale |
+| Right thumbstick left/right | Turn in place |
+| A / X | Put it back in front of you on the floor |
+| B / Y | Original size |
+
+The example GLBs in `docs/samples/` are made by `scripts/make_samples.py`.
+To try the viewer locally on a PC: `python -m http.server -d docs` and open
+http://localhost:8000 (WebXR in the headset needs the https Pages address).
+
