@@ -10,7 +10,7 @@ import time
 from fourd.mesh import fit_parts, frame_mesh
 from rhino_app import scene_config
 
-EXPORT_FORMATS = ("glb", "fbx")
+EXPORT_FORMATS = ("glb",)
 
 
 def _number(config, key, minimum=None, maximum=None):

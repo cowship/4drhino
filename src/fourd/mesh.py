@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Frame(3D 선분과 점) -> 실제 형상(삼각형 메시). 조형물 bake와 GLB/FBX 내보내기에 쓴다.
+Frame(3D 선분과 점) -> 실제 형상(삼각형 메시). 조형물 bake와 GLB 내보내기에 쓴다.
 
 Rhino에 의존하지 않는다 (IronPython 2.7과 Python 3에서 모두 동작).
 

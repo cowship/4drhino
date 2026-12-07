@@ -53,7 +53,7 @@ DEFAULT_CONFIG = {
     "zoom_to_fit": True,             # 처음 그릴 때 화면을 도형에 맞춤
     "show_panel": True,              # 조작 패널(회전, 관찰자, 투영) 창을 연다
 
-    # 조형물 (bake: 현재 프레임 -> Rhino 메시, GLB/FBX 내보내기)
+    # 조형물 (bake: 현재 프레임 -> Rhino 메시, GLB 내보내기)
     "bake_tube_radius": 0.025,       # 모서리 파이프 반지름 / 도형 외접 반지름
     "bake_joint_radius": 0.06,       # 꼭짓점 구 반지름 / 도형 외접 반지름 (0: 구 없음)
     "bake_segments": 12,             # 파이프/구 둘레 분할 수 (클수록 매끈하고 파일이 커진다)
@@ -62,7 +62,7 @@ DEFAULT_CONFIG = {
     "bake_solid_opacity": 0.35,      # 단면 솔리드 불투명도 (0~1)
     "export_size": 1.0,              # 내보낼 때 가장 긴 변의 길이 (미터)
     "export_on_floor": True,         # 내보낼 때 바닥을 높이 0에 둔다 (VR/AR에서 바닥 위에 놓임)
-    "export_folder": "exports",      # GLB/FBX 저장 폴더 (상대 경로는 저장소 기준)
+    "export_folder": "exports",      # GLB 저장 폴더 (상대 경로는 저장소 기준)
 }
 
 

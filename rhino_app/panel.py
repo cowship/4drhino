@@ -121,11 +121,10 @@ class ControlPanel(object):
         self.observer_sliders = self._angle_rows(layout, "Observer angles (deg)", controls.observer_angles,
                                                  controls.set_observer_angle)
 
-        # 조형물: 현재 프레임을 Rhino 메시로 / GLB, FBX 파일로 (VR에서 보기)
+        # 조형물: 현재 프레임을 Rhino 메시로 / GLB 파일로 (VR에서 보기)
         layout.AddRow(_label("Sculpture (current frame)"))
         layout.AddRow(_button("Bake to Rhino", self._guard(self._on_bake)),
-                      _button("Export GLB", self._guard(self._on_export_glb)),
-                      _button("Export FBX", self._guard(self._on_export_fbx)))
+                      _button("Export GLB", self._guard(self._on_export_glb)))
         self.status_label = _label("")
         layout.AddRow(self.status_label)
 
@@ -258,9 +257,6 @@ class ControlPanel(object):
 
     def _on_export_glb(self, sender, e):
         self._sculpture(lambda baker, *args: "saved " + baker.export_glb(*args), sender)
-
-    def _on_export_fbx(self, sender, e):
-        self._sculpture(lambda baker, *args: "saved " + baker.export_fbx(*args), sender)
 
     def _on_closed(self, sender, e):
         if sc.sticky.get(STICKY_KEY) is self:

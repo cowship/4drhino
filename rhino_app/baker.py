@@ -5,8 +5,8 @@
   - bake:       현재 프레임을 실제 Rhino 메시 객체로 문서에 넣는다.
                 "4D Bake" 레이어 아래 bake마다 새 하위 레이어, 색마다 메시 하나와 재질 하나, 한 그룹.
                 Undo 한 번으로 되돌릴 수 있다. 문서에 남으므로 저장, 편집, 다른 형식 내보내기가 가능하다
-  - export_glb: GLB 파일 (fourd.gltf, Rhino 없이 직접 쓴다). Y-up, 미터
-  - export_fbx: 크기를 맞춘 임시 사본을 문서에 넣고 Rhino의 FBX 내보내기로 저장한 뒤 지운다
+  - export_glb: GLB 파일 (fourd.gltf, Rhino 없이 직접 쓴다). Y-up, 미터.
+                Meta Quest 브라우저의 WebXR 뷰어, Blender, Unity(glTFast)에서 열린다
 
 내보내는 파일은 가장 긴 변이 export_size 미터, 가운데가 원점, 바닥이 높이 0이다.
 """
@@ -22,7 +22,6 @@ from fourd import gltf
 from rhino_app import sculpture
 
 ROOT_LAYER = "4D Bake"
-TEMP_LAYER = "4D Export (temporary)"
 
 
 def _color(c):
@@ -127,45 +126,4 @@ def export_glb(scene, t, config, shape, path=None):
     parts = sculpture.export_parts(sculpture.build_parts(scene, t, config), config)
     path = path or sculpture.export_path(config, shape, scene.display, "glb")
     gltf.write_glb(parts, path, name=os.path.splitext(os.path.basename(path))[0])
-    return path
-
-
-def _export_selected(path):
-    export = getattr(sc.doc, "ExportSelected", None)
-    if export is not None:
-        return bool(export(path))
-    # 오래된 RhinoCommon: 명령으로 내보낸다 (옵션은 기본값)
-    return bool(Rhino.RhinoApp.RunScript('_-Export "{}" _Enter _Enter'.format(path), False))
-
-
-def export_fbx(scene, t, config, shape, path=None):
-    parts = sculpture.export_parts(sculpture.build_parts(scene, t, config), config)
-    path = path or sculpture.export_path(config, shape, scene.display, "fbx")
-    # 미터 -> 문서 단위 (FBX에는 문서 단위가 기록되므로 어느 단위 문서든 같은 실제 크기가 된다)
-    factor = Rhino.RhinoMath.UnitScale(Rhino.UnitSystem.Meters, sc.doc.ModelUnitSystem)
-    parts = [p.transformed(factor, (0.0, 0.0, 0.0)) for p in parts]
-
-    selected = [o.Id for o in sc.doc.Objects.GetSelectedObjects(False, False)]
-    redraw = sc.doc.Views.RedrawEnabled
-    sc.doc.Views.RedrawEnabled = False
-    layer, ids = -1, []
-    try:
-        layer = _layer(TEMP_LAYER)
-        ids = add_parts(parts, layer)
-        sc.doc.Objects.UnselectAll()
-        for object_id in ids:
-            sc.doc.Objects.Select(object_id)
-        ok = _export_selected(path)
-    finally:
-        for object_id in ids:
-            sc.doc.Objects.Delete(object_id, True)
-        if layer >= 0:
-            sc.doc.Layers.Delete(layer, True)
-        sc.doc.Objects.UnselectAll()
-        for object_id in selected:
-            sc.doc.Objects.Select(object_id)
-        sc.doc.Views.RedrawEnabled = redraw
-        sc.doc.Views.Redraw()
-    if not ok or not os.path.isfile(path):
-        raise RuntimeError("Rhino could not export the FBX file: {}".format(path))
     return path
