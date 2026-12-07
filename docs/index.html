@@ -48,37 +48,114 @@
   #drop { position: fixed; inset: 0; display: none; align-items: center; justify-content: center;
     font-size: 22px; background: rgba(47, 111, 222, 0.18); border: 3px dashed var(--accent); pointer-events: none; }
   body.dragging #drop { display: flex; }
+  .tabs { display: flex; gap: 0; margin-bottom: 12px; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+  .tabs button { flex: 1; border: 0; border-radius: 0; padding: 8px 10px; }
+  .tabs button[aria-selected=true] { background: var(--accent); color: #fff; }
+  .field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; }
+  .field label { font-size: 13px; color: var(--muted); display: flex; justify-content: space-between; }
+  .field output { color: var(--text); font-variant-numeric: tabular-nums; }
+  .field select { flex: none; }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  [hidden] { display: none !important; }
+  p.sub { margin: 8px 0 0; }
+  #xr-note { font-size: 13px; margin: 4px 0 0; }
+  @media (max-width: 600px) { #panel { max-height: 45vh; } }
+  #panel { max-height: calc(100vh - 32px); overflow-y: auto; }
 </style>
 </head>
 <body>
 <div id="panel">
   <h1>4D Sculpture Viewer</h1>
-  <p>4drhino에서 내보낸 GLB 조형물을 Meta Quest의 패스스루(AR)나 VR로 봅니다.</p>
-  <div class="row">
-    <label class="button" for="file">GLB 열기</label>
-    <input id="file" type="file">
-    <select id="samples" aria-label="예제">
-      <option value="">예제 선택…</option>
-      <option value="samples/tesseract.glb">테서랙트 (투영)</option>
-      <option value="samples/600-cell.glb">600-cell (투영)</option>
-      <option value="samples/24-cell-section.glb">24-cell (단면)</option>
-    </select>
+  <p>4차원 도형을 Meta Quest의 패스스루(AR)나 VR로 봅니다.</p>
+  <div class="tabs" role="tablist">
+    <button id="tab-live" role="tab" aria-selected="true">실시간 4D</button>
+    <button id="tab-glb" role="tab" aria-selected="false">GLB 파일</button>
   </div>
+
+  <div id="live-pane">
+    <div class="field">
+      <label for="live-shape">도형</label>
+      <select id="live-shape"></select>
+    </div>
+    <div class="field">
+      <label for="live-plane">회전 평면</label>
+      <select id="live-plane"></select>
+    </div>
+    <div class="field">
+      <label for="live-speed">회전 속도 <output id="live-speed-out"></output></label>
+      <input id="live-speed" type="range" min="-2" max="2" step="0.05">
+    </div>
+    <div class="field">
+      <label for="live-speed2">직교 평면 속도 <output id="live-speed2-out"></output></label>
+      <input id="live-speed2" type="range" min="-2" max="2" step="0.05">
+    </div>
+    <div class="field">
+      <label for="live-display">보기</label>
+      <select id="live-display">
+        <option value="projection">투영 (4D 그림자)</option>
+        <option value="section">단면 (3D로 자른 면)</option>
+      </select>
+    </div>
+    <div class="field" id="live-section-field">
+      <label for="live-section">단면 위치 <output id="live-section-out"></output></label>
+      <input id="live-section" type="range" min="-1" max="1" step="0.01">
+    </div>
+    <div class="field" id="live-projection-field">
+      <label for="live-projection">투영 방식</label>
+      <select id="live-projection">
+        <option value="perspective">원근 (가까운 쪽이 크게)</option>
+        <option value="orthographic">직교 (w 버리기)</option>
+      </select>
+    </div>
+    <div class="field" id="live-eye-field">
+      <label for="live-eye">4D 눈 거리 <output id="live-eye-out"></output></label>
+      <input id="live-eye" type="range" min="1.5" max="8" step="0.1">
+    </div>
+    <div class="row">
+      <button id="live-play">일시정지</button>
+      <button id="live-reset">4D 방향 초기화</button>
+    </div>
+  </div>
+
+  <div id="glb-pane" hidden>
+    <div class="row">
+      <label class="button" for="file">GLB 열기</label>
+      <input id="file" type="file">
+      <select id="samples" aria-label="예제">
+        <option value="">예제 선택…</option>
+        <option value="samples/tesseract.glb">테서랙트 (투영)</option>
+        <option value="samples/600-cell.glb">600-cell (투영)</option>
+        <option value="samples/24-cell-section.glb">24-cell (단면)</option>
+      </select>
+    </div>
+  </div>
+
   <div class="row">
     <button id="enter-ar" class="primary" disabled>AR로 보기</button>
     <button id="enter-vr" disabled>VR로 보기</button>
     <button id="reset">위치 초기화</button>
   </div>
-  <p id="status">파일을 열거나 예제를 고르세요.</p>
+  <p id="status">불러오는 중…</p>
+  <p id="xr-note" hidden></p>
   <details>
     <summary>헤드셋 조작법</summary>
     <ul>
       <li>트리거(또는 손 핀치)를 누른 채 움직이기: 조형물을 잡고 옮기기·돌리기</li>
       <li>양손 트리거를 누른 채 손 사이 벌리기/좁히기: 크기 조절</li>
-      <li>오른쪽 스틱 좌우: 제자리에서 돌리기</li>
-      <li>A 또는 X 버튼: 내 앞 바닥으로 다시 놓기</li>
+      <li>오른쪽 스틱 좌우: 제자리에서 돌리기 (3D)</li>
+      <li>A 또는 X 버튼: 내 앞으로 다시 놓기</li>
       <li>B 또는 Y 버튼: 원래 크기로</li>
       <li>Meta 버튼 또는 브라우저의 종료 버튼: AR/VR 나가기</li>
+    </ul>
+    <p class="sub">실시간 4D 모드에서만 (왼손에 안내판이 보입니다)</p>
+    <ul>
+      <li>왼쪽 스틱 좌우: 4D로 직접 돌리기 (지금 회전 평면에서)</li>
+      <li>왼쪽 스틱 누르기: 회전 평면 바꾸기 (xw → yw → zw → …)</li>
+      <li>왼쪽 스틱 위아래: 단면 위치 / 원근 투영이면 4D 눈 거리</li>
+      <li>왼손 그립(옆 버튼): 다음 도형</li>
+      <li>오른쪽 스틱 위아래: 회전 속도</li>
+      <li>오른쪽 스틱 누르기: 투영 ↔ 단면</li>
+      <li>오른손 그립: 일시정지 / 재생</li>
     </ul>
   </details>
 </div>
@@ -97,11 +174,16 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { XRControllerModelFactory } from 'three/addons/webxr/XRControllerModelFactory.js';
+import { ConvexGeometry } from 'three/addons/geometries/ConvexGeometry.js';
+import * as fourd from './fourd.js';
 
 const PLACE_DISTANCE = 1.0;   // XR 시작 시 사용자 앞 거리 (m)
 const MIN_SCALE = 0.05, MAX_SCALE = 20;
+const LIVE_RADIUS = 0.35;     // 실시간 4D: 도형 외접 반지름을 몇 m로 보일지 (원근 투영이면 더 커질 수 있다)
+const TUBE = 0.025, JOINT = 0.06;   // 모서리 파이프/꼭짓점 구 반지름 (외접 반지름에 대한 비율, sculpture와 같다)
 
 const statusEl = document.getElementById('status');
+const xrNoteEl = document.getElementById('xr-note');
 function setStatus(text, isError) {
   statusEl.textContent = text;
   statusEl.classList.toggle('error', !!isError);
@@ -162,12 +244,346 @@ const shadow = (() => {
   return mesh;
 })();
 
-let model = null;
-let modelFootprint = 1;     // 기본 크기에서 바닥 그림자 지름 (m)
+let mode = 'live';          // 'live' (실시간 4D) | 'glb' (GLB 파일)
+let model = null;           // GLB 모드의 조형물
+let modelFootprint = 1;     // GLB 기본 크기에서 바닥 그림자 지름 (m)
 let mixer = null;
 const clock = new THREE.Clock();
 
-// ------------------------------------------------------------ 불러오기
+function hasContent() {
+  return mode === 'live' ? live.ready : !!model;
+}
+
+function footprint() {
+  return mode === 'live' ? LIVE_RADIUS * 2.6 : modelFootprint;
+}
+
+// ------------------------------------------------------------ 실시간 4D
+
+const PLANE_LABEL = { xy: 'xy (보통 회전)', xz: 'xz (보통 회전)', yz: 'yz (보통 회전)',
+  xw: 'xw (4D 회전)', yw: 'yw (4D 회전)', zw: 'zw (4D 회전)' };
+const PLANE_CYCLE = ['xw', 'yw', 'zw', 'xy', 'xz', 'yz'];
+const SECTION_RGB = fourd.SECTION_COLOR;
+
+const live = {
+  ready: false,
+  shapes: [],
+  shape: null,
+  orientation: fourd.identity(),   // 도형의 4D 방향 M (회전 운동을 매 프레임 곱해 쌓는다)
+  plane: 'xw',
+  speed: 0.6,
+  speed2: 0,
+  playing: true,
+  display: 'projection',
+  section: 0,                      // 단면 위치 (외접 반지름에 대한 비율, -1 ~ 1)
+  projection: 'perspective',
+  eye: 3,                          // 원근 투영 눈 거리 (외접 반지름에 대한 배수)
+  frames: 0,
+  group: new THREE.Group(),        // holder 안. 바닥 위로 띄운다
+  tubes: null,
+  joints: null,
+  solid: null,
+};
+holder.add(live.group);
+live.group.position.y = LIVE_RADIUS * 1.25;
+
+const tubeGeometry = new THREE.CylinderGeometry(1, 1, 1, 10, 1, true);
+const jointGeometry = new THREE.SphereGeometry(1, 14, 10);
+const liveMaterial = new THREE.MeshStandardMaterial({ roughness: 0.45, metalness: 0.05 });
+const solidMaterial = new THREE.MeshStandardMaterial({
+  color: new THREE.Color().setRGB(...SECTION_RGB.map(c => c / 255), THREE.SRGBColorSpace),
+  transparent: true, opacity: 0.35, depthWrite: false, roughness: 0.6, side: THREE.DoubleSide,
+});
+
+function rebuildMeshes() {
+  for (const key of ['tubes', 'joints']) {
+    if (live[key]) { live.group.remove(live[key]); live[key].dispose(); }
+  }
+  const s = live.shape;
+  // 단면 선분은 2차원 면 수, 점은 모서리 수를 넘지 않는다 (초구 단면은 원 7개 x 24)
+  const lineCap = Math.max(s.edges.length, s.faces.length, 7 * 24);
+  const pointCap = Math.max(s.vertices.length, s.edges.length);
+  live.tubes = new THREE.InstancedMesh(tubeGeometry, liveMaterial, lineCap);
+  live.joints = new THREE.InstancedMesh(jointGeometry, liveMaterial, pointCap);
+  for (const mesh of [live.tubes, live.joints]) {
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    mesh.frustumCulled = false;
+    mesh.setColorAt(0, new THREE.Color());   // instanceColor 버퍼를 만든다
+    live.group.add(mesh);
+  }
+}
+
+const _up = new THREE.Vector3(0, 1, 0);
+const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _dir = new THREE.Vector3();
+const _q = new THREE.Quaternion(), _s = new THREE.Vector3(), _m = new THREE.Matrix4();
+const _color = new THREE.Color();
+
+function setColor(mesh, i, rgb) {
+  _color.setRGB(rgb[0] / 255, rgb[1] / 255, rgb[2] / 255, THREE.SRGBColorSpace);
+  mesh.setColorAt(i, _color);
+}
+
+function liveOptions() {
+  const r = live.shape.radius;
+  return {
+    orientation: live.orientation,
+    display: live.display,
+    section: live.section * r,
+    projection: live.projection,
+    eyeDistance: live.eye * r,
+    near: 0.05 * r,
+  };
+}
+
+function drawLive() {
+  const s = live.shape;
+  const frame = fourd.computeFrame(s, liveOptions());
+  const k = LIVE_RADIUS / s.radius;              // 도형 단위 -> m
+  const tube = TUBE * s.thickness * LIVE_RADIUS;
+  const joint = JOINT * s.thickness * LIVE_RADIUS;
+  const colorOf = w => (w === null ? SECTION_RGB : fourd.depthColor(w, s.radius));
+
+  let n = 0;
+  const lineCap = live.tubes.instanceMatrix.count;
+  for (const line of frame.lines) {
+    if (n >= lineCap) break;
+    _a.fromArray(line.a).multiplyScalar(k);
+    _b.fromArray(line.b).multiplyScalar(k);
+    _dir.subVectors(_b, _a);
+    const length = _dir.length();
+    if (length < 1e-6) continue;
+    _q.setFromUnitVectors(_up, _dir.divideScalar(length));
+    _s.set(tube, length, tube);
+    _m.compose(_a.add(_b).multiplyScalar(0.5), _q, _s);
+    live.tubes.setMatrixAt(n, _m);
+    setColor(live.tubes, n, colorOf(line.w));
+    n++;
+  }
+  live.tubes.count = n;
+
+  let m = 0;
+  const cap = live.joints.instanceMatrix.count;
+  _q.identity();
+  for (const point of frame.points) {
+    if (m >= cap) break;
+    _s.setScalar(joint);
+    _m.compose(_a.fromArray(point.p).multiplyScalar(k), _q, _s);
+    live.joints.setMatrixAt(m, _m);
+    setColor(live.joints, m, colorOf(point.w));
+    m++;
+  }
+  live.joints.count = m;
+
+  for (const mesh of [live.tubes, live.joints]) {
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  }
+
+  // 단면: 단면 다면체를 반투명 솔리드로 (볼록 도형만)
+  if (live.solid) { live.group.remove(live.solid); live.solid.geometry.dispose(); live.solid = null; }
+  if (frame.display === 'section' && s.convex && !s.hypersphere && frame.points.length >= 4) {
+    try {
+      const geometry = new ConvexGeometry(frame.points.map(p => new THREE.Vector3().fromArray(p.p).multiplyScalar(k)));
+      live.solid = new THREE.Mesh(geometry, solidMaterial);
+      live.group.add(live.solid);
+    } catch (e) { /* 납작한 단면 (점들이 한 평면 위) */ }
+  }
+  return frame;
+}
+
+function stepLive(dt) {
+  if (!live.ready) return;
+  if (live.playing && (live.speed || live.speed2)) {
+    live.orientation = fourd.multiply(fourd.planeRotation(live.plane, live.speed * dt, live.speed2 * dt), live.orientation);
+    if (++live.frames % 120 === 0) live.orientation = fourd.orthonormalize(live.orientation);
+  }
+  drawLive();
+}
+
+// 지금 회전 평면에서 직접 돌리기 (라디안)
+function turnLive(angle) {
+  live.orientation = fourd.multiply(fourd.planeRotation(live.plane, angle), live.orientation);
+}
+
+// --- 패널
+
+const ui = {
+  shape: document.getElementById('live-shape'),
+  plane: document.getElementById('live-plane'),
+  speed: document.getElementById('live-speed'),
+  speedOut: document.getElementById('live-speed-out'),
+  speed2: document.getElementById('live-speed2'),
+  speed2Out: document.getElementById('live-speed2-out'),
+  display: document.getElementById('live-display'),
+  section: document.getElementById('live-section'),
+  sectionOut: document.getElementById('live-section-out'),
+  sectionField: document.getElementById('live-section-field'),
+  projection: document.getElementById('live-projection'),
+  projectionField: document.getElementById('live-projection-field'),
+  eye: document.getElementById('live-eye'),
+  eyeOut: document.getElementById('live-eye-out'),
+  eyeField: document.getElementById('live-eye-field'),
+  play: document.getElementById('live-play'),
+  reset: document.getElementById('live-reset'),
+};
+
+for (const plane of PLANE_CYCLE) ui.plane.add(new Option(PLANE_LABEL[plane], plane));
+
+// 상태 -> 패널, 헤드셋 안내판
+function syncUi() {
+  ui.shape.value = live.shape ? live.shape.id : '';
+  ui.plane.value = live.plane;
+  ui.speed.value = live.speed;
+  ui.speedOut.textContent = `${live.speed.toFixed(2)} rad/s`;
+  ui.speed2.value = live.speed2;
+  ui.speed2Out.textContent = `${live.speed2.toFixed(2)} rad/s`;
+  ui.display.value = live.display;
+  ui.section.value = live.section;
+  ui.sectionOut.textContent = live.section.toFixed(2);
+  ui.projection.value = live.projection;
+  ui.eye.value = live.eye;
+  ui.eyeOut.textContent = `${live.eye.toFixed(1)} × 반지름`;
+  const section = live.display === 'section';
+  ui.sectionField.hidden = !section;
+  ui.projectionField.hidden = section;
+  ui.eyeField.hidden = section || live.projection !== 'perspective';
+  ui.play.textContent = live.playing ? '일시정지' : '재생';
+  if (mode === 'live' && live.shape) {
+    setStatus(`${live.shape.name} — ${live.display === 'section' ? '단면' : (live.projection === 'perspective' ? '원근 투영' : '직교 투영')}`
+      + `, ${live.plane} 평면 회전`);
+  }
+  hud.dirty = true;
+}
+
+function setShape(id) {
+  const shape = live.shapes.find(s => s.id === id);
+  if (!shape) return;
+  live.shape = shape;
+  rebuildMeshes();
+  syncUi();
+}
+
+function nextShape() {
+  const i = live.shapes.indexOf(live.shape);
+  setShape(live.shapes[(i + 1) % live.shapes.length].id);
+}
+
+ui.shape.addEventListener('change', () => setShape(ui.shape.value));
+ui.plane.addEventListener('change', () => { live.plane = ui.plane.value; syncUi(); });
+ui.speed.addEventListener('input', () => { live.speed = +ui.speed.value; syncUi(); });
+ui.speed2.addEventListener('input', () => { live.speed2 = +ui.speed2.value; syncUi(); });
+ui.display.addEventListener('change', () => { live.display = ui.display.value; syncUi(); });
+ui.section.addEventListener('input', () => { live.section = +ui.section.value; syncUi(); });
+ui.projection.addEventListener('change', () => { live.projection = ui.projection.value; syncUi(); });
+ui.eye.addEventListener('input', () => { live.eye = +ui.eye.value; syncUi(); });
+ui.play.addEventListener('click', () => { live.playing = !live.playing; syncUi(); });
+ui.reset.addEventListener('click', () => { live.orientation = fourd.identity(); syncUi(); });
+
+async function loadShapes() {
+  try {
+    const response = await fetch('shapes.json');
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    live.shapes = (await response.json()).shapes;
+  } catch (err) {
+    setStatus(`도형 데이터(shapes.json)를 불러올 수 없습니다: ${err.message || err}`, true);
+    return;
+  }
+  for (const s of live.shapes) ui.shape.add(new Option(s.name, s.id));
+  const params = new URLSearchParams(location.search);
+  live.ready = true;
+  setShape(live.shapes.some(s => s.id === params.get('shape')) ? params.get('shape') : 'tesseract');
+  if (mode === 'live') {
+    if (!renderer.xr.isPresenting) frameDesktop(liveBox());
+    updateButtons();
+  }
+}
+
+function liveBox() {
+  const r = LIVE_RADIUS * 1.2;
+  const c = new THREE.Vector3(0, live.group.position.y, 0);
+  return new THREE.Box3(c.clone().subScalar(r), c.clone().addScalar(r));
+}
+
+// --- 헤드셋 안내판 (왼손 컨트롤러 위)
+
+const hud = (() => {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 320;
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 0.1),
+    new THREE.MeshBasicMaterial({ map: texture, transparent: true, depthTest: false }));
+  mesh.renderOrder = 10;
+  mesh.position.set(0, 0.06, -0.03);
+  mesh.rotation.x = -0.6;
+  mesh.visible = false;
+  return { canvas, texture, mesh, dirty: true };
+})();
+
+function drawHud() {
+  if (!hud.dirty || !live.shape) return;
+  hud.dirty = false;
+  const ctx = hud.canvas.getContext('2d');
+  const W = hud.canvas.width, H = hud.canvas.height;
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = 'rgba(20, 22, 26, 0.85)';
+  ctx.beginPath();
+  ctx.roundRect(0, 0, W, H, 28);
+  ctx.fill();
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 40px system-ui, sans-serif';
+  ctx.fillText(live.shape.name, 28, 60);
+  ctx.font = '30px system-ui, sans-serif';
+  const view = live.display === 'section'
+    ? `단면 ${live.section.toFixed(2)}`
+    : (live.projection === 'perspective' ? `원근 투영 (눈 ${live.eye.toFixed(1)})` : '직교 투영');
+  const lines = [
+    `회전 ${live.plane}  ${live.speed.toFixed(2)} rad/s${live.playing ? '' : '  ⏸'}`,
+    view,
+  ];
+  lines.forEach((t, i) => ctx.fillText(t, 28, 112 + i * 42));
+  ctx.fillStyle = '#a8b4c8';
+  ctx.font = '22px system-ui, sans-serif';
+  const hints = [
+    '왼 스틱 ←→ 4D 돌리기 · 누르기 평면 · ↑↓ 단면/눈',
+    '왼 그립 도형 · 오른 스틱 ↑↓ 속도 · 누르기 투영/단면',
+    '오른 그립 일시정지',
+  ];
+  hints.forEach((t, i) => ctx.fillText(t, 28, 222 + i * 32));
+  hud.texture.needsUpdate = true;
+}
+
+// --- 모드 전환
+
+const tabs = { live: document.getElementById('tab-live'), glb: document.getElementById('tab-glb') };
+const panes = { live: document.getElementById('live-pane'), glb: document.getElementById('glb-pane') };
+
+function setMode(next) {
+  mode = next;
+  for (const key of ['live', 'glb']) {
+    tabs[key].setAttribute('aria-selected', String(key === mode));
+    panes[key].hidden = key !== mode;
+  }
+  live.group.visible = mode === 'live';
+  if (model) model.visible = mode === 'glb';
+  hud.mesh.visible = mode === 'live' && renderer.xr.isPresenting;
+  if (mode === 'live') {
+    syncUi();
+    if (live.ready && !renderer.xr.isPresenting) frameDesktop(liveBox());
+  } else if (model) {
+    setStatus(model.userData.label);
+    if (!renderer.xr.isPresenting) frameDesktop(new THREE.Box3().setFromObject(model));
+  } else {
+    setStatus('GLB 파일을 열거나 예제를 고르세요.');
+  }
+  updateButtons();
+}
+
+tabs.live.addEventListener('click', () => setMode('live'));
+tabs.glb.addEventListener('click', () => setMode('glb'));
+
+// ------------------------------------------------------------ GLB 불러오기
 
 const loader = new GLTFLoader();
 
@@ -184,6 +600,7 @@ function showModel(gltf, label) {
   const box = new THREE.Box3().setFromObject(model);
   const size = box.getSize(new THREE.Vector3());
   modelFootprint = Math.max(size.x, size.z) * 1.3;
+  model.userData.label = `${label} — ${size.x.toFixed(2)} × ${size.y.toFixed(2)} × ${size.z.toFixed(2)} m`;
 
   mixer = null;
   if (gltf.animations && gltf.animations.length) {
@@ -191,9 +608,7 @@ function showModel(gltf, label) {
     gltf.animations.forEach(clip => mixer.clipAction(clip).play());
   }
   resetPlacement();
-  if (!renderer.xr.isPresenting) frameDesktop(box);
-  setStatus(`${label} — ${size.x.toFixed(2)} × ${size.y.toFixed(2)} × ${size.z.toFixed(2)} m`);
-  updateButtons();
+  setMode('glb');
 }
 
 function frameDesktop(box) {
@@ -271,6 +686,8 @@ function placeInFront() {
   holder.position.set(head.x + forward.x * PLACE_DISTANCE, 0, head.z + forward.z * PLACE_DISTANCE);
   // 조형물의 앞(+z)이 사용자를 향하게
   holder.rotation.set(0, Math.atan2(-forward.x, -forward.z), 0);
+  // 실시간 4D: 도형 중심을 눈높이보다 조금 아래에 (앉아 있어도 보이게)
+  if (mode === 'live') live.group.position.y = THREE.MathUtils.clamp(head.y - 0.25, LIVE_RADIUS * 1.25, 1.6);
   needsPlacement = 0;
 }
 
@@ -281,17 +698,17 @@ document.getElementById('reset').addEventListener('click', () => { resetScale();
 const sessionInit = { optionalFeatures: ['local-floor', 'bounded-floor', 'hand-tracking'] };
 let xrMode = null;
 
-async function startSession(mode) {
-  if (!model) { setStatus('먼저 GLB를 열거나 예제를 고르세요.', true); return; }
+async function startSession(sessionMode) {
+  if (!hasContent()) { setStatus('먼저 GLB를 열거나 예제를 고르세요.', true); return; }
   try {
-    const session = await navigator.xr.requestSession(mode, sessionInit);
-    xrMode = mode;
+    const session = await navigator.xr.requestSession(sessionMode, sessionInit);
+    xrMode = sessionMode;
     renderer.xr.setReferenceSpaceType('local-floor');
     await renderer.xr.setSession(session);
     session.addEventListener('end', onSessionEnd);
     onSessionStart();
   } catch (err) {
-    setStatus(`${mode === 'immersive-ar' ? 'AR' : 'VR'}을 시작할 수 없습니다: ${err.message || err}`, true);
+    setStatus(`${sessionMode === 'immersive-ar' ? 'AR' : 'VR'}을 시작할 수 없습니다: ${err.message || err}`, true);
   }
 }
 
@@ -300,6 +717,8 @@ function onSessionStart() {
   scene.background = xrMode === 'immersive-ar' ? null : new THREE.Color(0x202124);
   grid.visible = xrMode !== 'immersive-ar';
   shadow.visible = true;
+  hud.mesh.visible = mode === 'live';
+  hud.dirty = true;
   resetScale();
   resetPlacement();
 }
@@ -309,10 +728,13 @@ function onSessionEnd() {
   scene.background = desktopBackground;
   grid.visible = true;
   shadow.visible = false;
+  hud.mesh.visible = false;
   releaseAll();
   resetScale();
   resetPlacement();
-  if (model) frameDesktop(new THREE.Box3().setFromObject(model));
+  live.group.position.y = LIVE_RADIUS * 1.25;
+  if (mode === 'live') frameDesktop(liveBox());
+  else if (model) frameDesktop(new THREE.Box3().setFromObject(model));
 }
 
 const arButton = document.getElementById('enter-ar');
@@ -322,15 +744,16 @@ vrButton.addEventListener('click', () => startSession('immersive-vr'));
 let supported = { ar: false, vr: false };
 
 function updateButtons() {
-  arButton.disabled = !supported.ar || !model;
-  vrButton.disabled = !supported.vr || !model;
+  arButton.disabled = !supported.ar || !hasContent();
+  vrButton.disabled = !supported.vr || !hasContent();
 }
 
 async function checkSupport() {
   if (!navigator.xr) {
-    setStatus(window.isSecureContext
+    xrNoteEl.textContent = window.isSecureContext
       ? '이 브라우저는 WebXR을 지원하지 않습니다. 미리보기만 됩니다 (Quest 브라우저에서 열어 주세요).'
-      : 'WebXR은 https 주소에서만 동작합니다. 미리보기만 됩니다.');
+      : 'WebXR은 https 주소에서만 동작합니다. 미리보기만 됩니다.';
+    xrNoteEl.hidden = false;
     return;
   }
   try { supported.ar = await navigator.xr.isSessionSupported('immersive-ar'); } catch (e) { /* 지원 안 함 */ }
@@ -338,7 +761,7 @@ async function checkSupport() {
   updateButtons();
 }
 
-// ------------------------------------------------------------ 컨트롤러: 잡기, 양손 크기 조절, 스틱 회전
+// ------------------------------------------------------------ 컨트롤러: 잡기, 양손 크기 조절, 스틱
 
 const controllerModels = new XRControllerModelFactory();
 const hands = [0, 1].map(i => {
@@ -353,13 +776,19 @@ const hands = [0, 1].map(i => {
   ray.scale.z = 0.3;
   controller.add(ray);
 
-  const hand = { controller, selecting: false, gamepad: null, handedness: null, pressed: {} };
+  const hand = { controller, grip, selecting: false, gamepad: null, handedness: null, pressed: {} };
   controller.addEventListener('connected', e => {
     hand.gamepad = e.data.gamepad || null;
     hand.handedness = e.data.handedness;
     ray.visible = !e.data.hand;   // 손 추적일 때는 선을 숨긴다
+    // 안내판은 왼손 컨트롤러에 (손 추적이면 붙이지 않는다)
+    if (e.data.handedness === 'left' && !e.data.hand) grip.add(hud.mesh);
   });
-  controller.addEventListener('disconnected', () => { hand.gamepad = null; endSelect(hand); });
+  controller.addEventListener('disconnected', () => {
+    hand.gamepad = null;
+    if (hud.mesh.parent === grip) grip.remove(hud.mesh);
+    endSelect(hand);
+  });
   controller.addEventListener('selectstart', () => startSelect(hand));
   controller.addEventListener('selectend', () => endSelect(hand));
   return hand;
@@ -375,7 +804,7 @@ function handDistance() {
 }
 
 function startSelect(hand) {
-  if (!model) return;
+  if (!hasContent()) return;
   hand.selecting = true;
   if (!grabbingHand) {
     grabbingHand = hand;
@@ -413,6 +842,9 @@ function pressedOnce(hand, index) {
   return once;
 }
 
+const DEAD_ZONE = 0.15;
+const stick = v => (Math.abs(v) > DEAD_ZONE ? v : 0);
+
 function updateControllers(dt) {
   if (twoHand) {
     const scale = THREE.MathUtils.clamp(twoHand.startScale * handDistance() / twoHand.startDistance, MIN_SCALE, MAX_SCALE);
@@ -421,12 +853,29 @@ function updateControllers(dt) {
   for (const hand of hands) {
     const pad = hand.gamepad;
     if (!pad) continue;
-    // xr-standard 배치: buttons[4] = A/X, buttons[5] = B/Y, axes[2] = 스틱 좌우
+    // xr-standard 배치: buttons[1] = 그립, [3] = 스틱 누르기, [4] = A/X, [5] = B/Y, axes[2], [3] = 스틱 좌우, 위아래
     if (pressedOnce(hand, 4)) { releaseAll(); resetPlacement(); }
     if (pressedOnce(hand, 5)) resetScale();
-    const x = pad.axes.length > 2 ? pad.axes[2] : 0;
-    if (hand.handedness === 'right' && Math.abs(x) > 0.15 && !grabbingHand) {
-      holder.rotateY(-x * 1.8 * dt);
+    const x = stick(pad.axes.length > 2 ? pad.axes[2] : 0);
+    const y = -stick(pad.axes.length > 3 ? pad.axes[3] : 0);   // 위로 밀면 +
+    const grip = pressedOnce(hand, 1);
+    const click = pressedOnce(hand, 3);
+
+    if (hand.handedness === 'right') {
+      if (x && !grabbingHand) holder.rotateY(-x * 1.8 * dt);
+      if (mode !== 'live') continue;
+      if (y) { live.speed = THREE.MathUtils.clamp(live.speed + y * 1.2 * dt, -2, 2); syncUi(); }
+      if (click) { live.display = live.display === 'section' ? 'projection' : 'section'; syncUi(); }
+      if (grip) { live.playing = !live.playing; syncUi(); }
+    } else if (hand.handedness === 'left' && mode === 'live') {
+      if (x) turnLive(x * 1.5 * dt);
+      if (y) {
+        if (live.display === 'section') live.section = THREE.MathUtils.clamp(live.section + y * 0.6 * dt, -1, 1);
+        else if (live.projection === 'perspective') live.eye = THREE.MathUtils.clamp(live.eye + y * 2 * dt, 1.5, 8);
+        syncUi();
+      }
+      if (click) { live.plane = PLANE_CYCLE[(PLANE_CYCLE.indexOf(live.plane) + 1) % PLANE_CYCLE.length]; syncUi(); }
+      if (grip) nextShape();
     }
   }
 }
@@ -436,17 +885,19 @@ function updateControllers(dt) {
 function render() {
   const dt = Math.min(clock.getDelta(), 0.1);
   if (renderer.xr.isPresenting) {
-    if (needsPlacement > 0 && model && --needsPlacement === 0) placeInFront();
+    if (needsPlacement > 0 && hasContent() && --needsPlacement === 0) placeInFront();
     updateControllers(dt);
     // 그림자는 조형물 아래 바닥에
     const p = new THREE.Vector3().setFromMatrixPosition(holder.matrixWorld);
     const s = new THREE.Vector3().setFromMatrixScale(holder.matrixWorld).x;
     shadow.position.set(p.x, 0.002, p.z);
-    shadow.scale.setScalar(modelFootprint * s);
+    shadow.scale.setScalar(footprint() * s);
+    if (mode === 'live') drawHud();
   } else {
     orbit.update();
   }
-  if (mixer) mixer.update(dt);
+  if (mode === 'live') stepLive(dt);
+  else if (mixer) mixer.update(dt);
   renderer.render(scene, camera);
 }
 renderer.setAnimationLoop(render);
@@ -458,13 +909,16 @@ window.addEventListener('resize', () => {
 });
 
 checkSupport();
+syncUi();
+loadShapes();
 
-// ?src=samples/tesseract.glb 처럼 주소로 바로 열기
+// ?src=samples/tesseract.glb 처럼 주소로 바로 열기 (GLB 모드), ?shape=600-cell (실시간 4D)
 const src = new URLSearchParams(location.search).get('src');
 if (src) loadUrl(src);
 
 // 테스트용
-window.__viewer = { scene, holder, get model() { return model; }, loadUrl };
+window.__viewer = { scene, holder, live, fourd, get mode() { return mode; }, get model() { return model; },
+  loadUrl, setMode, setShape, syncUi, hands, updateControllers };
 </script>
 </body>
 </html>

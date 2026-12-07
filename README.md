@@ -138,27 +138,59 @@ Sculpture settings go in `CONFIG` too: `bake_tube_radius` and `bake_joint_radius
 
 ## VR viewer (Meta Quest)
 
-`docs/index.html` is a WebXR viewer for the exported GLB files, published with GitHub Pages at
+`docs/index.html` is a WebXR viewer published with GitHub Pages at
 **https://cowship.github.io/4drhino/**. It runs in the Meta Quest browser (tested target:
-Quest 3S) and in any desktop browser as a 3D preview.
+Quest 3S) and in any desktop browser as a 3D preview. It has two modes (tabs at the top):
+
+- **실시간 4D** (live 4D, default): the shapes rotate in 4D in real time, like the Rhino
+  animation. The browser computes rotation, projection and cross-sections every frame
+  (`docs/fourd.js`, a JavaScript port of `src/fourd`). You can change the shape, rotation plane,
+  speed, projection/section and section position, on the page or with the Quest controllers.
+- **GLB 파일**: view a still sculpture exported from Rhino (see below).
+
+Live 4D on the Quest:
+
+1. In the Quest browser, open the viewer page (the **실시간 4D** tab is already selected)
+2. Press **AR로 보기** (passthrough) or **VR로 보기**. The shape floats in front of you, and a
+   guide panel showing the current state sits above the left controller
+
+GLB file:
 
 1. Copy a GLB from `exports/` to the headset: connect it to the PC with USB-C, allow data
    access in the headset, and copy the file into the Quest's `Download` folder
    (or upload it to a cloud drive and download it in the Quest browser)
-2. In the Quest browser, open the viewer page and press **GLB 열기** to pick the file,
-   or choose one of the examples
+2. In the Quest browser, open the viewer page, choose the **GLB 파일** tab and press
+   **GLB 열기** to pick the file, or choose one of the examples
 3. Press **AR로 보기** (passthrough: the sculpture stands on your floor, about 1 m in front of
    you) or **VR로 보기**
 
-Controls in the headset:
+Controls in the headset (both modes):
 
 | Input | Action |
 |---|---|
 | Hold trigger (or pinch with hand tracking) and move | Grab, move and turn the sculpture |
 | Hold both triggers and move hands apart/together | Scale |
-| Right thumbstick left/right | Turn in place |
-| A / X | Put it back in front of you on the floor |
+| Right thumbstick left/right | Turn in place (3D) |
+| A / X | Put it back in front of you |
 | B / Y | Original size |
+
+Extra controls in live 4D:
+
+| Input | Action |
+|---|---|
+| Left thumbstick left/right | Turn the shape in 4D by hand (in the current rotation plane) |
+| Left thumbstick click | Next rotation plane (xw → yw → zw → xy → xz → yz) |
+| Left thumbstick up/down | Section position (section view) / 4D eye distance (perspective) |
+| Left grip | Next shape |
+| Right thumbstick up/down | Rotation speed |
+| Right thumbstick click | Projection ↔ section |
+| Right grip | Pause / play |
+
+The live shapes (vertices, edges and 2-faces) are in `docs/shapes.json`, made by
+`scripts/make_live_shapes.py` (`tests/test_live_shapes.py` checks it is up to date).
+`scripts/check_live_js.py` runs `fourd.js` in headless Chromium and checks that its frames
+match Python `Scene.frame()` (needs `pip install playwright` and
+`python -m playwright install chromium`).
 
 The example GLBs in `docs/samples/` are made by `scripts/make_samples.py`.
 To try the viewer locally on a PC: `python -m http.server -d docs` and open
