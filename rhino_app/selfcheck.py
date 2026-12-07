@@ -141,6 +141,27 @@ def _check_section():
         assert _close(sum(c * c for c in a) ** 0.5, radius, 1e-6), "hypersphere section radius"
 
 
+def _check_sculpture():
+    # 조형물 메시와 GLB 바이트 (IronPython의 struct/bytearray/json 동작 확인)
+    from fourd import gltf
+    from fourd.mesh import fit_parts, frame_mesh
+    from fourd.polytope import Tesseract
+    from fourd.scene import Scene
+    parts = frame_mesh(Scene(Tesseract(), scale=10.0).frame(0.5), 0.5, 1.2, 8)
+    assert len(parts) >= 2, "mesh parts {}".format(parts)
+    fitted, _ = fit_parts(parts, 1.0)
+    data = gltf.glb_bytes(fitted)
+    assert len(data) % 4 == 0, "glb alignment"
+    document, binary = gltf.read_glb(data)
+    assert document["buffers"][0]["byteLength"] == len(binary), "glb buffer length"
+    assert len(document["meshes"][0]["primitives"]) == len(parts), "glb primitives"
+    accessor = document["accessors"][document["meshes"][0]["primitives"][0]["attributes"]["POSITION"]]
+    assert accessor["min"][1] >= -1e-6 and accessor["max"][1] <= 1.0 + 1e-6, "glb size {}".format(accessor)
+    cube = Scene(Tesseract(), section_offset=0.0).frame()
+    solid = frame_mesh(cube, 0.05, 0.0, 6, solid_opacity=0.4)
+    assert any(p.name.startswith("solid") and len(p.triangles) == 12 for p in solid), "section solid"
+
+
 CHECKS = [
     ("tesseract: 16 vertices, 32 edges, equal edge lengths", _check_tesseract_structure),
     ("rotation: orthogonal, det +1, preserves distance, 2*pi restores", _check_rotation),
@@ -149,6 +170,7 @@ CHECKS = [
     ("camera: view/world inverse, observer rotation = inverse object rotation", _check_camera),
     ("shapes: 5/16/24/600-cell counts, hypersphere", _check_shapes),
     ("section: tesseract -> cube, 16-cell -> octahedron, hypersphere -> sphere", _check_section),
+    ("sculpture: pipe/sphere mesh, section solid, GLB bytes", _check_sculpture),
 ]
 
 

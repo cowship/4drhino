@@ -19,6 +19,7 @@ import Rhino
 import scriptcontext as sc
 
 from fourd.rotation import PLANES
+from rhino_app import baker
 from rhino_app.controls import PROJECTION_MODES
 from rhino_app.scene_config import DISPLAY_MODES
 
@@ -119,6 +120,14 @@ class ControlPanel(object):
                                                controls.set_object_angle)
         self.observer_sliders = self._angle_rows(layout, "Observer angles (deg)", controls.observer_angles,
                                                  controls.set_observer_angle)
+
+        # 조형물: 현재 프레임을 Rhino 메시로 / GLB, FBX 파일로 (VR에서 보기)
+        layout.AddRow(_label("Sculpture (current frame)"))
+        layout.AddRow(_button("Bake to Rhino", self._guard(self._on_bake)),
+                      _button("Export GLB", self._guard(self._on_export_glb)),
+                      _button("Export FBX", self._guard(self._on_export_fbx)))
+        self.status_label = _label("")
+        layout.AddRow(self.status_label)
 
         form = forms.Form()
         form.Title = "4D Viewer"
@@ -230,6 +239,28 @@ class ControlPanel(object):
     def _on_speed(self, sender, e):
         self.controls.set_motion(self.animator.t, speed=sender.Value / float(SPEED_STEPS))
         self._changed()
+
+    # 조형물 명령. 결과와 오류를 매번 패널과 명령창에 알린다 (다른 패널 오류처럼 한 번만이 아니다)
+    def _sculpture(self, action, sender):
+        c = self.controls
+        try:
+            message = action(baker, self.animator.scene, self.animator.t, c.config, c.shape)
+        except Exception as ex:
+            message = "failed: {}".format(ex)
+        self.status_label.Text = message
+        print("fourd: {}".format(message))
+
+    def _on_bake(self, sender, e):
+        def action(baker, scene, t, config, shape):
+            layer, ids = baker.bake(scene, t, config, shape)
+            return "baked {} meshes to layer {}".format(len(ids), layer)
+        self._sculpture(action, sender)
+
+    def _on_export_glb(self, sender, e):
+        self._sculpture(lambda baker, *args: "saved " + baker.export_glb(*args), sender)
+
+    def _on_export_fbx(self, sender, e):
+        self._sculpture(lambda baker, *args: "saved " + baker.export_fbx(*args), sender)
 
     def _on_closed(self, sender, e):
         if sc.sticky.get(STICKY_KEY) is self:

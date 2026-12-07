@@ -58,6 +58,7 @@ Replace `<repo>` with the path of this repository.
 | `<repo>\rhino_app\selfcheck.py` | Checks that the math engine works in Rhino's IronPython 2.7 |
 | `<repo>\rhino_app\main.py` | Shows the rotating tesseract and opens the control panel. Run again to pause; run once more to rebuild from `CONFIG` and resume |
 | `<repo>\rhino_app\clear.py` | Stops the animation, closes the panel and removes the drawing |
+| `<repo>\rhino_app\bake.py` | Turns the current frame into a sculpture: Rhino meshes, a GLB and an FBX file (see below) |
 
 ### Control panel
 
@@ -112,3 +113,29 @@ Settings (projection, rotation plane, speed, colors, static frame, ...) go in th
 `rhino_app/scene_config.py` for every option and its default.
 
 The tesseract is drawn with a DisplayConduit, so no objects are added to the Rhino document.
+
+### Sculpture: bake and export for VR
+
+The **Sculpture** row of the panel (or `bake.py`) turns the frame on screen into real geometry:
+every edge becomes a pipe and every vertex a sphere, colored like the viewport. In section
+mode the cross-section polyhedron is also added as a translucent closed solid.
+
+| Button | Result |
+|---|---|
+| **Bake to Rhino** | Mesh objects on a new sublayer of `4D Bake`, one mesh and one material per color, grouped. One Undo removes them |
+| **Export GLB** | `exports/<shape>_<display>_<time>.glb` (glTF 2.0 binary, written without Rhino) |
+| **Export FBX** | `exports/<shape>_<display>_<time>.fbx` (Rhino's FBX exporter, via temporary objects that are deleted afterwards) |
+
+Exported files are sized for VR: the longest side is `export_size` meters (default 1 m), the
+shape is centered and stands on the floor (height 0). GLB is Y-up as glTF requires.
+
+Viewing in VR:
+
+- **GLB**: open it in a WebXR viewer in the Meta Quest browser, Blender (File > Import >
+  glTF), or Unity with glTFast
+- **FBX**: drag it into Unity or Unreal
+
+Sculpture settings go in `CONFIG` too: `bake_tube_radius` and `bake_joint_radius`
+(fractions of the shape's circumradius), `bake_segments` (smoothness), `bake_color_steps`
+(how many depth-color materials), `bake_solid`, `bake_solid_opacity`, `export_size`,
+`export_on_floor`, `export_folder`. `bake.py` has a `BAKE` dict to choose what it makes.
