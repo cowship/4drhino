@@ -183,6 +183,17 @@ Controls in the headset (both modes):
 | A / X | Put it back in front of you |
 | B / Y | Original size |
 
+Extra controls in the file tab (walking through a model, e.g. a room-sized 3dm):
+
+| Input | Action |
+|---|---|
+| Left thumbstick | Walk in the direction you look |
+| Left thumbstick click | Walk ↔ run |
+| Right thumbstick up/down | Move up/down |
+
+On a PC preview: W A S D (or arrow keys) move, Q / E down / up, Shift faster; mouse drag
+looks around and the wheel zooms.
+
 Extra controls in live 4D:
 
 | Input | Action |

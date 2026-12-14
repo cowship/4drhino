@@ -147,6 +147,12 @@
       <li>B 또는 Y 버튼: 원래 크기로</li>
       <li>Meta 버튼 또는 브라우저의 종료 버튼: AR/VR 나가기</li>
     </ul>
+    <p class="sub">파일 모드에서만 (공간 안을 돌아다니기)</p>
+    <ul>
+      <li>왼쪽 스틱: 보는 방향으로 걷기</li>
+      <li>왼쪽 스틱 누르기: 걷기 ↔ 달리기</li>
+      <li>오른쪽 스틱 위아래: 위/아래로 오르내리기</li>
+    </ul>
     <p class="sub">실시간 4D 모드에서만 (왼손에 안내판이 보입니다)</p>
     <ul>
       <li>왼쪽 스틱 좌우: 4D로 직접 돌리기 (지금 회전 평면에서)</li>
@@ -156,6 +162,11 @@
       <li>오른쪽 스틱 위아래: 회전 속도</li>
       <li>오른쪽 스틱 누르기: 투영 ↔ 단면</li>
       <li>오른손 그립: 일시정지 / 재생</li>
+    </ul>
+    <p class="sub">PC 미리보기</p>
+    <ul>
+      <li>W A S D (또는 방향키): 앞뒤좌우 이동 · Q / E: 아래 / 위 · Shift: 빠르게</li>
+      <li>마우스 드래그: 둘러보기 · 휠: 확대/축소</li>
     </ul>
   </details>
 </div>
@@ -207,7 +218,7 @@ const sun = new THREE.DirectionalLight(0xffffff, 1.6);
 sun.position.set(1.5, 3, 2);
 scene.add(sun);
 
-const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.01, 100);
+const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.01, 1000);
 camera.position.set(1.4, 1.3, 1.8);
 const orbit = new OrbitControls(camera, renderer.domElement);
 orbit.target.set(0, 0.5, 0);
@@ -908,6 +919,17 @@ function pressedOnce(hand, index) {
 }
 
 const DEAD_ZONE = 0.15;
+const WALK_SPEED = 1.4;   // m/s (걷기). 스틱을 누르면 달리기로 바뀐다
+
+// 머리가 보는 방향의 수평 앞/오른쪽 단위 벡터
+function headDirections() {
+  const q = new THREE.Quaternion().setFromRotationMatrix(renderer.xr.getCamera().matrixWorld);
+  const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(q);
+  forward.y = 0;
+  if (forward.lengthSq() < 1e-6) forward.set(0, 0, -1);
+  forward.normalize();
+  return { forward, right: new THREE.Vector3(-forward.z, 0, forward.x) };
+}
 const stick = v => (Math.abs(v) > DEAD_ZONE ? v : 0);
 
 function updateControllers(dt) {
@@ -928,10 +950,22 @@ function updateControllers(dt) {
 
     if (hand.handedness === 'right') {
       if (x && !grabbingHand) holder.rotateY(-x * 1.8 * dt);
-      if (mode !== 'live') continue;
+      if (mode !== 'live') {
+        // 파일 모드: 오른 스틱 위아래로 오르내리기 (계단, 2층 등)
+        if (y && !grabbingHand) holder.position.y -= y * WALK_SPEED * dt;
+        continue;
+      }
       if (y) { live.speed = THREE.MathUtils.clamp(live.speed + y * 1.2 * dt, -2, 2); syncUi(); }
       if (click) { live.display = live.display === 'section' ? 'projection' : 'section'; syncUi(); }
       if (grip) { live.playing = !live.playing; syncUi(); }
+    } else if (hand.handedness === 'left' && mode !== 'live') {
+      // 파일 모드: 왼 스틱으로 걷기 (바라보는 방향 기준). 실제로는 조형물을 반대로 옮긴다
+      if ((x || y) && !grabbingHand) {
+        const move = headDirections();
+        move.forward.multiplyScalar(y).addScaledVector(move.right, x).multiplyScalar(WALK_SPEED * (hand.running ? 2.5 : 1) * dt);
+        holder.position.sub(move.forward);
+      }
+      if (click) hand.running = !hand.running;
     } else if (hand.handedness === 'left' && mode === 'live') {
       if (x) turnLive(x * 1.5 * dt);
       if (y) {
@@ -943,6 +977,48 @@ function updateControllers(dt) {
       if (grip) nextShape();
     }
   }
+}
+
+// ------------------------------------------------------------ 데스크톱: WASD 이동
+
+const keys = new Set();
+const MOVE_KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'ShiftLeft', 'ShiftRight',
+  'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
+window.addEventListener('keydown', e => {
+  if (e.target.closest && e.target.closest('input, select, textarea') || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (!MOVE_KEYS.includes(e.code)) return;
+  keys.add(e.code);
+  if (e.code.startsWith('Arrow')) e.preventDefault();
+});
+window.addEventListener('keyup', e => keys.delete(e.code));
+window.addEventListener('blur', () => keys.clear());
+
+// 보이는 내용 크기에 맞춘 이동 속도 (작은 조형물은 천천히, 큰 공간은 빠르게)
+function desktopSpeed() {
+  const box = mode === 'live' ? liveBox() : (model ? new THREE.Box3().setFromObject(model) : null);
+  const radius = box && !box.isEmpty() ? box.getBoundingSphere(new THREE.Sphere()).radius : 1;
+  return THREE.MathUtils.clamp(radius * 0.4, 0.3, 6);
+}
+
+function moveDesktop(dt) {
+  if (!keys.size) return;
+  const f = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
+  const r = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
+  const u = (keys.has('KeyE') ? 1 : 0) - (keys.has('KeyQ') ? 1 : 0);
+  if (!f && !r && !u) return;
+  const forward = new THREE.Vector3();
+  camera.getWorldDirection(forward);
+  forward.y = 0;
+  if (forward.lengthSq() < 1e-6) forward.set(0, 0, -1);
+  forward.normalize();
+  const right = new THREE.Vector3(-forward.z, 0, forward.x);
+  const step = new THREE.Vector3().addScaledVector(forward, f).addScaledVector(right, r);
+  if (step.lengthSq() > 1) step.normalize();
+  step.y = u;
+  step.multiplyScalar(desktopSpeed() * (keys.has('ShiftLeft') || keys.has('ShiftRight') ? 3 : 1) * dt);
+  // 카메라와 회전 중심을 같이 옮겨서 마우스 회전은 그대로 쓴다
+  camera.position.add(step);
+  orbit.target.add(step);
 }
 
 // ------------------------------------------------------------ 그리기
@@ -959,6 +1035,7 @@ function render() {
     shadow.scale.setScalar(footprint() * s);
     if (mode === 'live') drawHud();
   } else {
+    moveDesktop(dt);
     orbit.update();
   }
   if (mode === 'live') stepLive(dt);
