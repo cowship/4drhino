@@ -142,7 +142,7 @@
     <ul>
       <li>트리거(또는 손 핀치)를 누른 채 움직이기: 조형물을 잡고 옮기기·돌리기</li>
       <li>양손 트리거를 누른 채 손 사이 벌리기/좁히기: 크기 조절</li>
-      <li>오른쪽 스틱 좌우: 제자리에서 돌리기 (3D)</li>
+      <li>오른쪽 스틱 좌우: 실시간 4D는 도형 돌리기, 파일 모드는 시선 돌리기</li>
       <li>A 또는 X 버튼: 내 앞으로 다시 놓기</li>
       <li>B 또는 Y 버튼: 원래 크기로</li>
       <li>Meta 버튼 또는 브라우저의 종료 버튼: AR/VR 나가기</li>
@@ -150,6 +150,7 @@
     <p class="sub">파일 모드에서만 (공간 안을 돌아다니기)</p>
     <ul>
       <li>왼쪽 스틱: 보는 방향으로 걷기</li>
+      <li>오른쪽 스틱 좌우: 시선 돌리기 (한 번에 30°)</li>
       <li>왼쪽 스틱 누르기: 걷기 ↔ 달리기</li>
       <li>오른쪽 스틱 위아래: 위/아래로 오르내리기</li>
     </ul>
@@ -920,7 +921,16 @@ function pressedOnce(hand, index) {
 }
 
 const DEAD_ZONE = 0.15;
-const WALK_SPEED = 1.4;   // m/s (걷기). 스틱을 누르면 달리기로 바뀐다
+const WALK_SPEED = 3;     // m/s (걷기). 스틱을 누르면 달리기(2.5배)로 바뀐다
+const SNAP_TURN = THREE.MathUtils.degToRad(30);
+
+// 사용자가 angle만큼 돌아선 것처럼: 조형물을 머리 위치를 중심으로 반대로 돌린다 (+는 왼쪽으로 돌아서기)
+function snapTurn(angle) {
+  const head = new THREE.Vector3().setFromMatrixPosition(renderer.xr.getCamera().matrixWorld);
+  const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -angle);
+  holder.position.sub(head).applyQuaternion(q).add(head);
+  holder.quaternion.premultiply(q);
+}
 
 // 머리가 보는 방향의 수평 앞/오른쪽 단위 벡터
 function headDirections() {
@@ -950,12 +960,19 @@ function updateControllers(dt) {
     const click = pressedOnce(hand, 3);
 
     if (hand.handedness === 'right') {
-      if (x && !grabbingHand) holder.rotateY(-x * 1.8 * dt);
       if (mode !== 'live') {
+        // 파일 모드: 오른 스틱 좌우로 시선 돌리기 (내 머리를 중심으로 한 번에 30°씩, 멀미가 적다)
+        if (Math.abs(x) > 0.6 && !hand.turned && !grabbingHand) {
+          snapTurn(x > 0 ? -SNAP_TURN : SNAP_TURN);
+          hand.turned = true;
+        } else if (Math.abs(x) < 0.3) {
+          hand.turned = false;
+        }
         // 파일 모드: 오른 스틱 위아래로 오르내리기 (계단, 2층 등)
-        if (y && !grabbingHand) holder.position.y -= y * WALK_SPEED * dt;
+        if (y && !grabbingHand) holder.position.y -= y * WALK_SPEED * 0.5 * dt;
         continue;
       }
+      if (x && !grabbingHand) holder.rotateY(-x * 1.8 * dt);
       if (y) { live.speed = THREE.MathUtils.clamp(live.speed + y * 1.2 * dt, -2, 2); syncUi(); }
       if (click) { live.display = live.display === 'section' ? 'projection' : 'section'; syncUi(); }
       if (grip) { live.playing = !live.playing; syncUi(); }

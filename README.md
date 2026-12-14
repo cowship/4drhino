@@ -179,7 +179,7 @@ Controls in the headset (both modes):
 |---|---|
 | Hold trigger (or pinch with hand tracking) and move | Grab, move and turn the sculpture |
 | Hold both triggers and move hands apart/together | Scale |
-| Right thumbstick left/right | Turn in place (3D) |
+| Right thumbstick left/right | Live 4D: turn the shape in place; file tab: turn your view |
 | A / X | Put it back in front of you |
 | B / Y | Original size |
 
@@ -187,7 +187,8 @@ Extra controls in the file tab (walking through a model, e.g. a room-sized 3dm):
 
 | Input | Action |
 |---|---|
-| Left thumbstick | Walk in the direction you look |
+| Left thumbstick | Walk in the direction you look (3 m/s) |
+| Right thumbstick left/right | Snap-turn your view 30° |
 | Left thumbstick click | Walk ↔ run |
 | Right thumbstick up/down | Move up/down |
 
