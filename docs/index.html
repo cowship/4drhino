@@ -59,6 +59,7 @@
   [hidden] { display: none !important; }
   p.sub { margin: 8px 0 0; }
   #xr-note { font-size: 13px; margin: 4px 0 0; }
+  #save-glb-note { font-size: 12px; color: var(--muted); margin: 0 0 10px; }
   @media (max-width: 600px) { #panel { max-height: 45vh; } }
   #panel { max-height: calc(100vh - 32px); overflow-y: auto; }
 </style>
@@ -128,6 +129,10 @@
         <option value="samples/24-cell-section.glb">24-cell (단면)</option>
       </select>
     </div>
+    <div class="row">
+      <button id="save-glb" disabled>GLB로 저장</button>
+    </div>
+    <p class="sub" id="save-glb-note">큰 3dm은 PC에서 열어 GLB로 저장한 뒤 그 GLB를 Quest에서 여세요 (훨씬 빠르고 가볍습니다).</p>
     <div class="field">
       <label for="walk-speed">이동 속도 (원래 크기 기준) <output id="walk-speed-out"></output></label>
       <input id="walk-speed" type="range" min="-1" max="1.5" step="0.01">
@@ -635,6 +640,7 @@ function showModel(gltf, label) {
     mixer = new THREE.AnimationMixer(model);
     gltf.animations.forEach(clip => mixer.clipAction(clip).play());
   }
+  saveButton.disabled = false;
   resetPlacement();
   setMode('glb');
 }
@@ -662,11 +668,28 @@ function sniffFormat(buffer) {
 const RHINO3DM_PATH = 'https://cdn.jsdelivr.net/npm/rhino3dm@8.0.1/';
 let rhinoLoader = null;
 
+let rhinoReject = null;   // 진행 중인 3dm 읽기를 실패로 끝내는 함수 (작업 스레드가 죽었을 때)
+
 async function getRhinoLoader() {
   if (!rhinoLoader) {
     const { Rhino3dmLoader } = await import('three/addons/loaders/3DMLoader.js');
     rhinoLoader = new Rhino3dmLoader();
     rhinoLoader.setLibraryPath(RHINO3DM_PATH);
+    // 3DMLoader는 작업 스레드(Worker)가 죽어도 알려주지 않아 무한 로딩이 된다. 죽으면 실패로 처리한다
+    const getWorker = rhinoLoader._getWorker.bind(rhinoLoader);
+    rhinoLoader._getWorker = cost => getWorker(cost).then(worker => {
+      if (!worker.__watched) {
+        worker.__watched = true;
+        const die = e => {
+          if (rhinoReject) rhinoReject(new Error(`읽는 중 멈췄습니다${e && e.message ? ` (${e.message})` : ''}. 기기 메모리가 부족할 수 있습니다`));
+          rhinoLoader.dispose();   // 망가진 Worker는 버리고 다음에 새로 만든다
+          rhinoLoader = null;
+        };
+        worker.addEventListener('error', die);
+        worker.addEventListener('messageerror', die);
+      }
+      return worker;
+    });
   }
   return rhinoLoader;
 }
@@ -679,10 +702,33 @@ const RHINO_UNIT_TO_M = {
 const RHINO_UNIT_NAME = { 1: 'µm', 2: 'mm', 3: 'cm', 4: 'm', 5: 'km', 8: 'in', 9: 'ft', 14: 'dm', 19: 'yd' };
 
 async function load3dm(buffer, label) {
-  setStatus(`${label}: Rhino 3dm 읽는 중… (처음 한 번은 rhino3dm 내려받기로 시간이 걸립니다)`);
-  const rhino = await getRhinoLoader();
-  rhino.warnings = [];
-  const object = await new Promise((resolve, reject) => rhino.parse(buffer, resolve, reject));
+  const mb = (buffer.byteLength / 1e6).toFixed(0);
+  const started = performance.now();
+  // 오래 걸려도 멈춘 게 아님을 보여 주는 경과 시간
+  const tick = () => {
+    const sec = Math.round((performance.now() - started) / 1000);
+    let text = `${label} (${mb} MB): Rhino 3dm 읽는 중… ${sec}초`;
+    if (sec < 10) text += ' (처음 한 번은 rhino3dm 내려받기로 시간이 걸립니다)';
+    else if (sec >= 60) text += ' — 오래 걸리면 PC에서 열어 「GLB로 저장」한 GLB를 쓰세요';
+    setStatus(text);
+  };
+  tick();
+  const timer = setInterval(tick, 1000);
+  try {
+    const rhino = await getRhinoLoader();
+    rhino.warnings = [];
+    const object = await new Promise((resolve, reject) => {
+      rhinoReject = reject;
+      rhino.parse(buffer, resolve, err => reject(err instanceof Error ? err : new Error(err && err.error ? String(err.error) : String(err))));
+    });
+    return finish3dm(object);
+  } finally {
+    clearInterval(timer);
+    rhinoReject = null;
+  }
+}
+
+function finish3dm(object) {
   let meshCount = 0;
   object.traverse(o => { if (o.isMesh || o.isLine || o.isPoints) meshCount++; });
   if (!meshCount) {
@@ -751,6 +797,33 @@ window.addEventListener('drop', e => {
   dragDepth = 0;
   document.body.classList.remove('dragging');
   loadFile(e.dataTransfer.files[0]);
+});
+
+// --- 지금 연 모델을 GLB로 저장 (3dm을 PC에서 변환해 Quest로 옮길 때)
+
+const saveButton = document.getElementById('save-glb');
+saveButton.addEventListener('click', async () => {
+  if (!model) return;
+  const label = model.userData.label.split(' — ')[0];
+  const name = label.replace(/\.[^.]+$/, '') + '.glb';
+  saveButton.disabled = true;
+  setStatus(`${name} 만드는 중… (큰 모델은 수십 초 걸립니다)`);
+  try {
+    const { GLTFExporter } = await import('three/addons/exporters/GLTFExporter.js');
+    // 홀더의 이동/회전/크기는 빼고 모델만 (m 단위, Y 위)
+    const glb = await new GLTFExporter().parseAsync(model, { binary: true });
+    const url = URL.createObjectURL(new Blob([glb], { type: 'model/gltf-binary' }));
+    const a = Object.assign(document.createElement('a'), { href: url, download: name });
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    setStatus(`${name} 저장됨 (${(glb.byteLength / 1e6).toFixed(1)} MB)`);
+  } catch (err) {
+    setStatus(`GLB로 저장할 수 없습니다: ${err.message || err}`, true);
+  } finally {
+    saveButton.disabled = !model;
+  }
 });
 
 // ------------------------------------------------------------ 배치

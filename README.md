@@ -172,6 +172,12 @@ CDN, downloaded only the first time a 3dm is opened). Notes:
 - Meshes show as-is. Surfaces/polysurfaces show only if the file was saved with render
   meshes (shaded view before saving; not *Save Small*); otherwise run `Mesh` in Rhino first.
 - Rhino's Z-up becomes Y-up, and the model unit (mm, cm, in, …) is converted to meters.
+- Big 3dm files (tens of MB, about a million triangles) can be too heavy for the Quest
+  browser: reading them needs a lot of memory. Open the 3dm on a PC, press **GLB로 저장**
+  in the file tab, and open that GLB on the Quest instead (it loads much faster). If the
+  3dm reader crashes, the viewer now says so instead of loading forever, and the status
+  line counts the seconds while it reads. Coarser render meshes in Rhino (or `ReduceMesh`)
+  also help the headset keep a smooth frame rate.
 
 Controls in the headset (both modes):
 
