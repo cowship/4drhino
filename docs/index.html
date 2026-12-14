@@ -69,7 +69,7 @@
   <p>4차원 도형을 Meta Quest의 패스스루(AR)나 VR로 봅니다.</p>
   <div class="tabs" role="tablist">
     <button id="tab-live" role="tab" aria-selected="true">실시간 4D</button>
-    <button id="tab-glb" role="tab" aria-selected="false">GLB 파일</button>
+    <button id="tab-glb" role="tab" aria-selected="false">파일 (GLB·3DM)</button>
   </div>
 
   <div id="live-pane">
@@ -119,7 +119,7 @@
 
   <div id="glb-pane" hidden>
     <div class="row">
-      <label class="button" for="file">GLB 열기</label>
+      <label class="button" for="file">GLB · 3DM 열기</label>
       <input id="file" type="file">
       <select id="samples" aria-label="예제">
         <option value="">예제 선택…</option>
@@ -159,7 +159,7 @@
     </ul>
   </details>
 </div>
-<div id="drop">GLB 파일을 놓으세요</div>
+<div id="drop">GLB · 3DM 파일을 놓으세요</div>
 
 <script type="importmap">
 {
@@ -575,7 +575,7 @@ function setMode(next) {
     setStatus(model.userData.label);
     if (!renderer.xr.isPresenting) frameDesktop(new THREE.Box3().setFromObject(model));
   } else {
-    setStatus('GLB 파일을 열거나 예제를 고르세요.');
+    setStatus('GLB/3DM 파일을 열거나 예제를 고르세요.');
   }
   updateButtons();
 }
@@ -600,7 +600,8 @@ function showModel(gltf, label) {
   const box = new THREE.Box3().setFromObject(model);
   const size = box.getSize(new THREE.Vector3());
   modelFootprint = Math.max(size.x, size.z) * 1.3;
-  model.userData.label = `${label} — ${size.x.toFixed(2)} × ${size.y.toFixed(2)} × ${size.z.toFixed(2)} m`;
+  model.userData.label = `${label} — ${size.x.toFixed(2)} × ${size.y.toFixed(2)} × ${size.z.toFixed(2)} m`
+    + (gltf.note ? ` (${gltf.note})` : '');
 
   mixer = null;
   if (gltf.animations && gltf.animations.length) {
@@ -620,13 +621,75 @@ function frameDesktop(box) {
   orbit.update();
 }
 
+// 확장자가 아니라 파일 앞부분으로 형식을 고른다 (확장자만 바꾼 파일도 열리도록)
+function sniffFormat(buffer) {
+  const head = new TextDecoder('latin1').decode(new Uint8Array(buffer, 0, Math.min(32, buffer.byteLength)));
+  if (head.startsWith('glTF')) return 'glb';
+  if (head.startsWith('3D Geometry File Format')) return '3dm';
+  if (head.trimStart().startsWith('{')) return 'gltf';
+  return null;
+}
+
+// --- Rhino .3dm (three.js 3DMLoader + rhino3dm wasm, 처음 열 때만 내려받는다)
+
+const RHINO3DM_PATH = 'https://cdn.jsdelivr.net/npm/rhino3dm@8.0.1/';
+let rhinoLoader = null;
+
+async function getRhinoLoader() {
+  if (!rhinoLoader) {
+    const { Rhino3dmLoader } = await import('three/addons/loaders/3DMLoader.js');
+    rhinoLoader = new Rhino3dmLoader();
+    rhinoLoader.setLibraryPath(RHINO3DM_PATH);
+  }
+  return rhinoLoader;
+}
+
+// Rhino 단위계(ON::LengthUnitSystem) → 미터
+const RHINO_UNIT_TO_M = {
+  1: 1e-6, 2: 1e-3, 3: 1e-2, 4: 1, 5: 1e3, 6: 2.54e-8, 7: 2.54e-5, 8: 0.0254, 9: 0.3048,
+  10: 1609.344, 12: 1e-10, 13: 1e-9, 14: 0.1, 15: 10, 16: 100, 19: 0.9144,
+};
+const RHINO_UNIT_NAME = { 1: 'µm', 2: 'mm', 3: 'cm', 4: 'm', 5: 'km', 8: 'in', 9: 'ft', 14: 'dm', 19: 'yd' };
+
+async function load3dm(buffer, label) {
+  setStatus(`${label}: Rhino 3dm 읽는 중… (처음 한 번은 rhino3dm 내려받기로 시간이 걸립니다)`);
+  const rhino = await getRhinoLoader();
+  rhino.warnings = [];
+  const object = await new Promise((resolve, reject) => rhino.parse(buffer, resolve, reject));
+  let meshCount = 0;
+  object.traverse(o => { if (o.isMesh || o.isLine || o.isPoints) meshCount++; });
+  if (!meshCount) {
+    throw new Error('표시할 메시가 없습니다. Rhino에서 서피스/폴리서피스를 Mesh로 바꾸거나 렌더 메시가 있는 상태로 저장해 주세요');
+  }
+  const settings = object.userData.settings || {};
+  const u = settings.modelUnitSystem;
+  const unit = u && typeof u === 'object' ? u.value : u;
+  const toMeters = RHINO_UNIT_TO_M[unit] || 1;
+  // Rhino는 Z가 위, three.js/WebXR은 Y가 위
+  const scene = new THREE.Group();
+  object.rotation.x = -Math.PI / 2;
+  object.scale.setScalar(toMeters);
+  scene.add(object);
+  const unitName = RHINO_UNIT_NAME[unit];
+  return { scene, animations: [], note: unitName && unitName !== 'm' ? `${unitName}→m` : '' };
+}
+
 function loadBuffer(buffer, label) {
   setStatus(`${label} 여는 중…`);
-  const fail = err => setStatus(`${label}: GLB를 읽을 수 없습니다 (${err.message || err})`, true);
+  const format = sniffFormat(buffer);
+  const fail = err => setStatus(`${label}: 읽을 수 없습니다 (${err.message || err})`, true);
+  if (format === '3dm') {
+    load3dm(buffer, label).then(r => showModel(r, label), fail);
+    return;
+  }
+  if (!format) {
+    fail(new Error('GLB(glTF) 또는 Rhino 3dm 파일이 아닙니다'));
+    return;
+  }
   try {
     loader.parse(buffer, '', gltf => showModel(gltf, label), fail);
   } catch (err) {
-    fail(err);   // GLB가 아닌 파일은 parse가 바로 예외를 던진다
+    fail(err);
   }
 }
 
@@ -641,8 +704,10 @@ function loadFile(file) {
 function loadUrl(url) {
   const label = decodeURIComponent(url.split('/').pop());
   setStatus(`${label} 내려받는 중…`);
-  loader.load(url, gltf => showModel(gltf, label), undefined,
-    err => setStatus(`${label}: 불러올 수 없습니다 (${err.message || err})`, true));
+  fetch(url)
+    .then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.arrayBuffer(); })
+    .then(buffer => loadBuffer(buffer, label),
+      err => setStatus(`${label}: 불러올 수 없습니다 (${err.message || err})`, true));
 }
 
 document.getElementById('file').addEventListener('change', e => loadFile(e.target.files[0]));
@@ -699,7 +764,7 @@ const sessionInit = { optionalFeatures: ['local-floor', 'bounded-floor', 'hand-t
 let xrMode = null;
 
 async function startSession(sessionMode) {
-  if (!hasContent()) { setStatus('먼저 GLB를 열거나 예제를 고르세요.', true); return; }
+  if (!hasContent()) { setStatus('먼저 파일을 열거나 예제를 고르세요.', true); return; }
   try {
     const session = await navigator.xr.requestSession(sessionMode, sessionInit);
     xrMode = sessionMode;

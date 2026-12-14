@@ -159,10 +159,19 @@ GLB file:
 1. Copy a GLB from `exports/` to the headset: connect it to the PC with USB-C, allow data
    access in the headset, and copy the file into the Quest's `Download` folder
    (or upload it to a cloud drive and download it in the Quest browser)
-2. In the Quest browser, open the viewer page, choose the **GLB 파일** tab and press
-   **GLB 열기** to pick the file, or choose one of the examples
+2. In the Quest browser, open the viewer page, choose the **파일 (GLB·3DM)** tab and press
+   **GLB · 3DM 열기** to pick the file, or choose one of the examples
 3. Press **AR로 보기** (passthrough: the sculpture stands on your floor, about 1 m in front of
    you) or **VR로 보기**
+
+Rhino `.3dm` files open directly too (no export needed; Rhino 7 has no GLB export without
+a plugin). The viewer reads the file's first bytes, so a `.3dm` renamed to `.glb` also
+works. It uses three.js `3DMLoader` with rhino3dm (about 2.5 MB of wasm from the jsDelivr
+CDN, downloaded only the first time a 3dm is opened). Notes:
+
+- Meshes show as-is. Surfaces/polysurfaces show only if the file was saved with render
+  meshes (shaded view before saving; not *Save Small*); otherwise run `Mesh` in Rhino first.
+- Rhino's Z-up becomes Y-up, and the model unit (mm, cm, in, …) is converted to meters.
 
 Controls in the headset (both modes):
 
