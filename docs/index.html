@@ -721,8 +721,9 @@ function loadUrl(url) {
       err => setStatus(`${label}: 불러올 수 없습니다 (${err.message || err})`, true));
 }
 
-document.getElementById('file').addEventListener('change', e => loadFile(e.target.files[0]));
-document.getElementById('samples').addEventListener('change', e => { if (e.target.value) loadUrl(e.target.value); });
+// 고른 뒤 포커스를 풀어서 방향키가 바로 이동에 쓰이게 한다
+document.getElementById('file').addEventListener('change', e => { loadFile(e.target.files[0]); e.target.blur(); });
+document.getElementById('samples').addEventListener('change', e => { if (e.target.value) loadUrl(e.target.value); e.target.blur(); });
 
 // 데스크톱: 끌어다 놓기
 let dragDepth = 0;
@@ -984,11 +985,17 @@ function updateControllers(dt) {
 const keys = new Set();
 const MOVE_KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'ShiftLeft', 'ShiftRight',
   'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
+// 글자를 입력하는 칸에서만 키를 양보한다. 드롭다운·슬라이더·파일 버튼에 포커스가 있어도 WASD는 움직인다
+const TEXT_INPUT = /^(text|search|number|email|url|tel|password)$/;
 window.addEventListener('keydown', e => {
-  if (e.target.closest && e.target.closest('input, select, textarea') || e.ctrlKey || e.metaKey || e.altKey) return;
-  if (!MOVE_KEYS.includes(e.code)) return;
+  if (e.ctrlKey || e.metaKey || e.altKey || !MOVE_KEYS.includes(e.code)) return;
+  const el = e.target;
+  const tag = el && el.tagName;
+  if (tag === 'TEXTAREA' || (tag === 'INPUT' && TEXT_INPUT.test(el.type)) || (el && el.isContentEditable)) return;
+  // 방향키는 드롭다운/슬라이더 조작에 양보한다
+  if (e.code.startsWith('Arrow') && (tag === 'SELECT' || (tag === 'INPUT' && el.type === 'range'))) return;
   keys.add(e.code);
-  if (e.code.startsWith('Arrow')) e.preventDefault();
+  e.preventDefault();   // 드롭다운 글자 검색, 페이지 스크롤 막기
 });
 window.addEventListener('keyup', e => keys.delete(e.code));
 window.addEventListener('blur', () => keys.clear());
