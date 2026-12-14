@@ -128,6 +128,10 @@
         <option value="samples/24-cell-section.glb">24-cell (단면)</option>
       </select>
     </div>
+    <div class="field">
+      <label for="walk-speed">이동 속도 (원래 크기 기준) <output id="walk-speed-out"></output></label>
+      <input id="walk-speed" type="range" min="-1" max="1.5" step="0.01">
+    </div>
   </div>
 
   <div class="row">
@@ -153,6 +157,7 @@
       <li>오른쪽 스틱 좌우: 시선 돌리기 (한 번에 30°)</li>
       <li>왼쪽 스틱 누르기: 걷기 ↔ 달리기</li>
       <li>오른쪽 스틱 위아래: 위/아래로 오르내리기</li>
+      <li>왼손 그립 / 오른손 그립: 이동 속도 느리게 / 빠르게 (1.5배씩, 위 슬라이더에도 반영)</li>
     </ul>
     <p class="sub">실시간 4D 모드에서만 (왼손에 안내판이 보입니다)</p>
     <ul>
@@ -612,6 +617,8 @@ function showModel(gltf, label) {
   const box = new THREE.Box3().setFromObject(model);
   const size = box.getSize(new THREE.Vector3());
   modelFootprint = Math.max(size.x, size.z) * 1.3;
+  // 추천 이동 속도: 큰 쪽 길이의 1/8 정도 (1 m 조형물 → 0.13 m/s, 28 m 공간 → 3.6 m/s)
+  setWalkSpeed(Math.max(size.x, size.y, size.z) / 8);
   model.userData.label = `${label} — ${size.x.toFixed(2)} × ${size.y.toFixed(2)} × ${size.z.toFixed(2)} m`
     + (gltf.note ? ` (${gltf.note})` : '');
 
@@ -921,7 +928,26 @@ function pressedOnce(hand, index) {
 }
 
 const DEAD_ZONE = 0.15;
-const WALK_SPEED = 3;     // m/s (걷기). 스틱을 누르면 달리기(2.5배)로 바뀐다
+
+// 파일 모드 이동 속도 (m/s, 조형물 원래 크기 기준). 슬라이더는 log10 눈금 (0.1 ~ 약 32 m/s)
+// 파일을 열 때 크기에 맞춰 추천값으로 맞추고, 슬라이더나 Quest 그립 버튼으로 바꾼다
+const MIN_WALK = 0.1, MAX_WALK = 31.6;
+let walkSpeed = 3;
+const walkSlider = document.getElementById('walk-speed');
+const walkOut = document.getElementById('walk-speed-out');
+
+function setWalkSpeed(v) {
+  walkSpeed = THREE.MathUtils.clamp(v, MIN_WALK, MAX_WALK);
+  walkSlider.value = Math.log10(walkSpeed);
+  walkOut.value = `${walkSpeed < 1 ? walkSpeed.toFixed(2) : walkSpeed.toFixed(1)} m/s`;
+}
+walkSlider.addEventListener('input', () => setWalkSpeed(10 ** Number(walkSlider.value)));
+setWalkSpeed(walkSpeed);
+
+// 지금 크기로 본 이동 속도 (조형물을 줄이면 그만큼 느리게)
+function currentWalkSpeed() {
+  return walkSpeed * holder.scale.x;
+}
 const SNAP_TURN = THREE.MathUtils.degToRad(30);
 
 // 사용자가 angle만큼 돌아선 것처럼: 조형물을 머리 위치를 중심으로 반대로 돌린다 (+는 왼쪽으로 돌아서기)
@@ -969,7 +995,8 @@ function updateControllers(dt) {
           hand.turned = false;
         }
         // 파일 모드: 오른 스틱 위아래로 오르내리기 (계단, 2층 등)
-        if (y && !grabbingHand) holder.position.y -= y * WALK_SPEED * 0.5 * dt;
+        if (y && !grabbingHand) holder.position.y -= y * currentWalkSpeed() * 0.5 * dt;
+        if (grip) setWalkSpeed(walkSpeed * 1.5);   // 오른 그립: 빠르게
         continue;
       }
       if (x && !grabbingHand) holder.rotateY(-x * 1.8 * dt);
@@ -980,10 +1007,11 @@ function updateControllers(dt) {
       // 파일 모드: 왼 스틱으로 걷기 (바라보는 방향 기준). 실제로는 조형물을 반대로 옮긴다
       if ((x || y) && !grabbingHand) {
         const move = headDirections();
-        move.forward.multiplyScalar(y).addScaledVector(move.right, x).multiplyScalar(WALK_SPEED * (hand.running ? 2.5 : 1) * dt);
+        move.forward.multiplyScalar(y).addScaledVector(move.right, x).multiplyScalar(currentWalkSpeed() * (hand.running ? 2.5 : 1) * dt);
         holder.position.sub(move.forward);
       }
       if (click) hand.running = !hand.running;
+      if (grip) setWalkSpeed(walkSpeed / 1.5);   // 왼 그립: 느리게
     } else if (hand.handedness === 'left' && mode === 'live') {
       if (x) turnLive(x * 1.5 * dt);
       if (y) {
@@ -1019,7 +1047,8 @@ window.addEventListener('blur', () => keys.clear());
 
 // 보이는 내용 크기에 맞춘 이동 속도 (작은 조형물은 천천히, 큰 공간은 빠르게)
 function desktopSpeed() {
-  const box = mode === 'live' ? liveBox() : (model ? new THREE.Box3().setFromObject(model) : null);
+  if (mode !== 'live') return walkSpeed;   // 파일 모드: 이동 속도 슬라이더
+  const box = liveBox();
   const radius = box && !box.isEmpty() ? box.getBoundingSphere(new THREE.Sphere()).radius : 1;
   return THREE.MathUtils.clamp(radius * 0.4, 0.3, 6);
 }

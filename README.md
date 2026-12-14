@@ -191,9 +191,16 @@ Extra controls in the file tab (walking through a model, e.g. a room-sized 3dm):
 | Right thumbstick left/right | Snap-turn your view 30° |
 | Left thumbstick click | Walk ↔ run |
 | Right thumbstick up/down | Move up/down |
+| Left grip / right grip | Slower / faster (×1.5 per press) |
 
 On a PC preview: W A S D (or arrow keys) move, Q / E down / up, Shift faster; mouse drag
 looks around and the wheel zooms.
+
+Walking speed is set by the **이동 속도** slider in the file tab (0.1 to about 32 m/s, at
+the model's original size; shrinking the model in the headset slows walking by the same
+factor). Opening a file sets it to about 1/8 of the model's largest side per second.
+The sticks only work after **VR로 보기** / **AR로 보기**; on the plain Quest browser page the
+sticks scroll (zoom) the page instead.
 
 Extra controls in live 4D:
 
