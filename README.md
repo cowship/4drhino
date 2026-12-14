@@ -188,7 +188,8 @@ Extra controls in the file tab (walking through a model, e.g. a room-sized 3dm):
 | Input | Action |
 |---|---|
 | Left thumbstick | Walk in the direction you look (3 m/s) |
-| Right thumbstick left/right | Snap-turn your view 30° |
+| Right thumbstick left/right | Turn your view: smooth (90°/s, default) or 30° snaps |
+| Right thumbstick click | Smooth ↔ snap turning (also the **시선 돌리기** menu; remembered per browser) |
 | Left thumbstick click | Walk ↔ run |
 | Right thumbstick up/down | Move up/down |
 | Left grip / right grip | Slower / faster (×1.5 per press) |

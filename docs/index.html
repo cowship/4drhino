@@ -132,6 +132,13 @@
       <label for="walk-speed">이동 속도 (원래 크기 기준) <output id="walk-speed-out"></output></label>
       <input id="walk-speed" type="range" min="-1" max="1.5" step="0.01">
     </div>
+    <div class="field">
+      <label for="turn-mode">시선 돌리기 (Quest 오른쪽 스틱)</label>
+      <select id="turn-mode">
+        <option value="smooth">부드럽게</option>
+        <option value="snap">30°씩 끊어서 (멀미가 적음)</option>
+      </select>
+    </div>
   </div>
 
   <div class="row">
@@ -154,7 +161,8 @@
     <p class="sub">파일 모드에서만 (공간 안을 돌아다니기)</p>
     <ul>
       <li>왼쪽 스틱: 보는 방향으로 걷기</li>
-      <li>오른쪽 스틱 좌우: 시선 돌리기 (한 번에 30°)</li>
+      <li>오른쪽 스틱 좌우: 시선 돌리기 (부드럽게, 또는 30°씩 — 위에서 선택)</li>
+      <li>오른쪽 스틱 누르기: 부드럽게 ↔ 30°씩 바꾸기</li>
       <li>왼쪽 스틱 누르기: 걷기 ↔ 달리기</li>
       <li>오른쪽 스틱 위아래: 위/아래로 오르내리기</li>
       <li>왼손 그립 / 오른손 그립: 이동 속도 느리게 / 빠르게 (1.5배씩, 위 슬라이더에도 반영)</li>
@@ -949,6 +957,19 @@ function currentWalkSpeed() {
   return walkSpeed * holder.scale.x;
 }
 const SNAP_TURN = THREE.MathUtils.degToRad(30);
+const SMOOTH_TURN = THREE.MathUtils.degToRad(90);   // 스틱 끝까지 밀었을 때 초당 회전
+
+// 시선 돌리기 방식: 'smooth' | 'snap'. 이 브라우저에 기억해 둔다
+const turnSelect = document.getElementById('turn-mode');
+let turnMode = 'smooth';
+try { if (localStorage.getItem('turnMode') === 'snap') turnMode = 'snap'; } catch (e) { /* 저장소 없음 */ }
+function setTurnMode(next) {
+  turnMode = next;
+  turnSelect.value = next;
+  try { localStorage.setItem('turnMode', next); } catch (e) { /* 저장소 없음 */ }
+}
+turnSelect.addEventListener('change', () => { setTurnMode(turnSelect.value); turnSelect.blur(); });
+setTurnMode(turnMode);
 
 // 사용자가 angle만큼 돌아선 것처럼: 조형물을 머리 위치를 중심으로 반대로 돌린다 (+는 왼쪽으로 돌아서기)
 function snapTurn(angle) {
@@ -987,8 +1008,11 @@ function updateControllers(dt) {
 
     if (hand.handedness === 'right') {
       if (mode !== 'live') {
-        // 파일 모드: 오른 스틱 좌우로 시선 돌리기 (내 머리를 중심으로 한 번에 30°씩, 멀미가 적다)
-        if (Math.abs(x) > 0.6 && !hand.turned && !grabbingHand) {
+        // 파일 모드: 오른 스틱 좌우로 시선 돌리기 (내 머리를 중심으로). 스틱 누르기로 부드럽게 ↔ 30°씩
+        if (click) setTurnMode(turnMode === 'smooth' ? 'snap' : 'smooth');
+        if (turnMode === 'smooth') {
+          if (x && !grabbingHand) snapTurn(-x * SMOOTH_TURN * dt);
+        } else if (Math.abs(x) > 0.6 && !hand.turned && !grabbingHand) {
           snapTurn(x > 0 ? -SNAP_TURN : SNAP_TURN);
           hand.turned = true;
         } else if (Math.abs(x) < 0.3) {
